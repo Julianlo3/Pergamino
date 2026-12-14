@@ -16,18 +16,54 @@ interface AuthContextValue {
   profile: Profile | null;
   loading: boolean;
   profileError: string | null;
+  oauthError: string | null;
+  clearOAuthError: () => void;
   signIn: (email: string, password: string) => Promise<string | null>;
+  signInWithGoogle: () => Promise<string | null>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
+function extractOAuthErrorFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+
+  const errorCode = searchParams.get('error') ?? hashParams.get('error');
+  const errorDesc =
+    searchParams.get('error_description') ?? hashParams.get('error_description');
+
+  if (!errorCode && !errorDesc) return null;
+
+  const cleanUrl = window.location.pathname;
+  window.history.replaceState({}, document.title, cleanUrl);
+
+  const combined = `${errorCode ?? ''} ${errorDesc ?? ''}`.toLowerCase();
+  if (
+    combined.includes('database error saving new user') ||
+    combined.includes('lista blanca') ||
+    combined.includes('acceso denegado')
+  ) {
+    return 'Acceso denegado: este correo de Google no está en la lista blanca. Pide al dueño que lo autorice.';
+  }
+
+  return errorDesc || 'No se pudo iniciar sesión con Google.';
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [oauthError, setOAuthError] = useState<string | null>(() =>
+    extractOAuthErrorFromUrl()
+  );
 
   const loadProfile = useCallback(async (userId: string) => {
     if (!supabase) return;
@@ -42,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) {
       setProfile(null);
       setProfileError(
-        'No se pudo cargar tu perfil. Verifica que la migración SQL de Fase 1 ya se ejecutó en Supabase.'
+        'No se pudo cargar tu perfil. Verifica que las migraciones SQL ya se ejecutaron en Supabase.'
       );
       return;
     }
@@ -50,7 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!data) {
       setProfile(null);
       setProfileError(
-        'Tu usuario aún no tiene perfil asignado en la tabla profiles.'
+        'Tu usuario no tiene un perfil autorizado en la lista blanca.'
       );
       return;
     }
@@ -79,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       (_event, nextSession) => {
         setSession(nextSession);
         if (nextSession?.user) {
+          setOAuthError(null);
           void loadProfile(nextSession.user.id);
         } else {
           setProfile(null);
@@ -113,6 +150,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return null;
   }, []);
 
+  const signInWithGoogle = useCallback(async () => {
+    if (!supabase) {
+      return 'Supabase no está configurado en el entorno.';
+    }
+
+    setOAuthError(null);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+
+    if (error) {
+      return error.message;
+    }
+
+    return null;
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -126,6 +183,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [session, loadProfile]);
 
+  const clearOAuthError = useCallback(() => setOAuthError(null), []);
+
   return (
     <AuthContext.Provider
       value={{
@@ -134,7 +193,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         loading,
         profileError,
+        oauthError,
+        clearOAuthError,
         signIn,
+        signInWithGoogle,
         signOut,
         refreshProfile,
       }}

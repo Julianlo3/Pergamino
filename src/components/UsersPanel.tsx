@@ -1,100 +1,227 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
+  MailPlus,
   RefreshCw,
   Shield,
+  Trash2,
   UserCheck,
   UserX,
-  AlertCircle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
-import { ROLE_LABELS, type Profile, type UserRole } from '../types/database';
+import {
+  ROLE_LABELS,
+  type AllowedEmail,
+  type Profile,
+  type UserRole,
+} from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
 
-interface PendingChange {
-  user: Profile;
-  fullName: string;
-  role: UserRole;
-  active: boolean;
-}
+type ConfirmAction =
+  | { kind: 'add'; email: string; fullName: string; role: UserRole }
+  | {
+      kind: 'update_whitelist';
+      item: AllowedEmail;
+      fullName: string;
+      role: UserRole;
+      active: boolean;
+    }
+  | { kind: 'delete_whitelist'; item: AllowedEmail };
 
 export function UsersPanel() {
   const { user: currentUser, refreshProfile } = useAuth();
+  const [whitelist, setWhitelist] = useState<AllowedEmail[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const [editing, setEditing] = useState<PendingChange | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [newName, setNewName] = useState('');
+  const [newRole, setNewRole] = useState<UserRole>('encargado');
+
+  const [editingEmail, setEditingEmail] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('operativo');
+  const [editActive, setEditActive] = useState(true);
+
+  const [pendingConfirm, setPendingConfirm] = useState<ConfirmAction | null>(
+    null
+  );
   const [saving, setSaving] = useState(false);
 
-  const fetchProfiles = useCallback(async () => {
+  const currentUserEmail = currentUser?.email?.toLowerCase().trim() ?? '';
+
+  const fetchData = useCallback(async () => {
     if (!supabase) return;
     setLoading(true);
     setError(null);
 
-    const { data, error: fetchError } = await supabase
-      .from('profiles')
-      .select('id, email, full_name, role, active, created_at')
-      .order('created_at', { ascending: true });
+    const [whitelistRes, profilesRes] = await Promise.all([
+      supabase
+        .from('allowed_emails')
+        .select('email, full_name, role, active, created_at')
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('profiles')
+        .select('id, email, full_name, role, active, created_at')
+        .order('created_at', { ascending: true }),
+    ]);
 
-    if (fetchError) {
-      setError(`Error al cargar usuarios: ${fetchError.message}`);
+    if (whitelistRes.error) {
+      setError(`Error al cargar lista blanca: ${whitelistRes.error.message}`);
     } else {
-      setProfiles((data ?? []) as Profile[]);
+      setWhitelist((whitelistRes.data ?? []) as AllowedEmail[]);
     }
+
+    if (!profilesRes.error) {
+      setProfiles((profilesRes.data ?? []) as Profile[]);
+    }
+
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    void fetchProfiles();
-  }, [fetchProfiles]);
+    void fetchData();
+  }, [fetchData]);
 
-  const handleConfirmSave = async () => {
-    if (!supabase || !editing) return;
+  const handleAddSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setFeedback(null);
+
+    const normalized = newEmail.trim().toLowerCase();
+    if (!normalized || !normalized.includes('@')) {
+      setError('Ingresa un correo electrónico válido.');
+      return;
+    }
+
+    setPendingConfirm({
+      kind: 'add',
+      email: normalized,
+      fullName: newName.trim(),
+      role: newRole,
+    });
+  };
+
+  const startEdit = (item: AllowedEmail) => {
+    setEditingEmail(item.email);
+    setEditName(item.full_name);
+    setEditRole(item.role);
+    setEditActive(item.active);
+    setError(null);
+    setFeedback(null);
+  };
+
+  const executeConfirm = async () => {
+    if (!supabase || !pendingConfirm) return;
     setSaving(true);
     setError(null);
     setFeedback(null);
 
-    const { error: updateError } = await supabase
-      .from('profiles')
-      .update({
-        full_name: editing.fullName.trim() || editing.user.full_name,
-        role: editing.role,
-        active: editing.active,
-      })
-      .eq('id', editing.user.id);
+    if (pendingConfirm.kind === 'add') {
+      const { error: insertErr } = await supabase
+        .from('allowed_emails')
+        .insert({
+          email: pendingConfirm.email,
+          full_name: pendingConfirm.fullName,
+          role: pendingConfirm.role,
+          active: true,
+        });
+
+      if (insertErr) {
+        setError(
+          insertErr.message.includes('duplicate')
+            ? 'Ese correo ya está en la lista blanca.'
+            : `No se pudo agregar: ${insertErr.message}`
+        );
+      } else {
+        setNewEmail('');
+        setNewName('');
+        setNewRole('encargado');
+        setFeedback(`Correo ${pendingConfirm.email} autorizado.`);
+      }
+    } else if (pendingConfirm.kind === 'update_whitelist') {
+      const { error: updateErr } = await supabase
+        .from('allowed_emails')
+        .update({
+          full_name: pendingConfirm.fullName,
+          role: pendingConfirm.role,
+          active: pendingConfirm.active,
+        })
+        .eq('email', pendingConfirm.item.email);
+
+      if (updateErr) {
+        setError(`No se pudo actualizar: ${updateErr.message}`);
+      } else {
+        setEditingEmail(null);
+        setFeedback('Permisos actualizados correctamente.');
+        if (pendingConfirm.item.email === currentUserEmail) {
+          await refreshProfile();
+        }
+      }
+    } else if (pendingConfirm.kind === 'delete_whitelist') {
+      const { error: deleteErr } = await supabase
+        .from('allowed_emails')
+        .delete()
+        .eq('email', pendingConfirm.item.email);
+
+      if (deleteErr) {
+        setError(`No se pudo quitar de la lista: ${deleteErr.message}`);
+      } else {
+        setEditingEmail(null);
+        setFeedback(`Se revocó el acceso a ${pendingConfirm.item.email}.`);
+      }
+    }
 
     setSaving(false);
-    setConfirmOpen(false);
-
-    if (updateError) {
-      setError(`No se pudo actualizar: ${updateError.message}`);
-      return;
-    }
-
-    setEditing(null);
-    setFeedback('Usuario actualizado correctamente.');
-    await fetchProfiles();
-    if (editing.user.id === currentUser?.id) {
-      await refreshProfile();
-    }
+    setPendingConfirm(null);
+    await fetchData();
   };
+
+  const connectedEmails = new Set(
+    profiles.map((p) => p.email?.toLowerCase().trim()).filter(Boolean)
+  );
+
+  const confirmCopy = (() => {
+    if (!pendingConfirm) return { title: '', message: '', danger: false };
+    if (pendingConfirm.kind === 'add') {
+      return {
+        title: 'Autorizar correo',
+        message: `¿Autorizar a ${pendingConfirm.email} con rol ${ROLE_LABELS[pendingConfirm.role]}?`,
+        danger: false,
+      };
+    }
+    if (pendingConfirm.kind === 'update_whitelist') {
+      return {
+        title: 'Confirmar cambios',
+        message: `¿Guardar cambios para ${pendingConfirm.item.email} (${ROLE_LABELS[pendingConfirm.role]}, ${pendingConfirm.active ? 'Activo' : 'Inactivo'})?`,
+        danger: !pendingConfirm.active,
+      };
+    }
+    return {
+      title: 'Quitar de la lista blanca',
+      message: `¿Revocar el acceso de ${pendingConfirm.item.email}? No podrá volver a entrar ni consultar datos.`,
+      danger: true,
+    };
+  })();
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-lg font-bold text-stone-900">Equipo y Roles</h2>
+          <h2 className="text-lg font-bold text-stone-900">
+            Lista Blanca y Equipo
+          </h2>
           <p className="text-xs text-stone-600">
-            Solo visible para el Dueño (`admin`).
+            Solo los correos aquí autorizados pueden entrar con Google.
           </p>
         </div>
         <button
           type="button"
-          onClick={fetchProfiles}
+          onClick={() => void fetchData()}
           disabled={loading}
           className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 active:bg-stone-100"
         >
@@ -103,14 +230,52 @@ export function UsersPanel() {
         </button>
       </div>
 
-      <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900">
-        <p className="font-semibold">¿Cómo agregar a alguien del equipo?</p>
-        <p className="mt-1">
-          Crea su correo y contraseña en{' '}
-          <strong>Supabase → Authentication → Users → Add user</strong>.
-          Aparecerá aquí automáticamente para asignarle nombre y rol.
+      <form
+        onSubmit={handleAddSubmit}
+        className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+      >
+        <p className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
+          <MailPlus className="h-4 w-4 text-[#1b4332]" />
+          Autorizar nuevo correo
         </p>
-      </div>
+
+        <input
+          type="email"
+          inputMode="email"
+          value={newEmail}
+          onChange={(e) => setNewEmail(e.target.value)}
+          placeholder="correo.persona@gmail.com"
+          className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-[#1b4332] focus:bg-white"
+          required
+        />
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Nombre (ej. Carlos Mayordomo)"
+            className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-[#1b4332] focus:bg-white"
+          />
+
+          <select
+            value={newRole}
+            onChange={(e) => setNewRole(e.target.value as UserRole)}
+            className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+          >
+            <option value="encargado">Encargado (Mayordomo)</option>
+            <option value="operativo">Operativo (Auxiliar)</option>
+            <option value="admin">Dueño (Admin)</option>
+          </select>
+        </div>
+
+        <button
+          type="submit"
+          className="min-h-[48px] w-full rounded-xl bg-[#1b4332] px-4 py-2.5 text-sm font-semibold text-white active:bg-[#143326]"
+        >
+          Agregar a lista blanca
+        </button>
+      </form>
 
       {error && (
         <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
@@ -128,66 +293,82 @@ export function UsersPanel() {
 
       {loading ? (
         <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Cargando equipo...
+          Cargando lista blanca...
         </div>
       ) : (
         <div className="space-y-3">
-          {profiles.map((p) => {
-            const isSelf = p.id === currentUser?.id;
-            const isEditingThis = editing?.user.id === p.id;
+          {whitelist.map((item) => {
+            const isSelf = item.email === currentUserEmail;
+            const isEditingThis = editingEmail === item.email;
+            const hasSignedIn = connectedEmails.has(item.email);
 
             return (
               <div
-                key={p.id}
+                key={item.email}
                 className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-stone-900">
-                      {p.full_name || 'Sin nombre'}{' '}
+                      {item.full_name || item.email}
                       {isSelf && (
-                        <span className="ml-1 rounded-md bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-600">
+                        <span className="ml-1.5 rounded-md bg-stone-100 px-1.5 py-0.5 text-[11px] font-medium text-stone-600">
                           Tú
                         </span>
                       )}
                     </p>
                     <p className="truncate text-xs text-stone-500">
-                      {p.email ?? 'Sin correo'}
+                      {item.email}
+                    </p>
+                    <p className="mt-1 text-[11px] text-stone-400">
+                      {hasSignedIn
+                        ? 'Ya ingresó a la app'
+                        : 'Pendiente por primer ingreso'}
                     </p>
                   </div>
 
                   <span
                     className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                      p.active
+                      item.active
                         ? 'bg-emerald-100 text-emerald-800'
                         : 'bg-stone-200 text-stone-600'
                     }`}
                   >
-                    {p.active ? (
+                    {item.active ? (
                       <UserCheck className="h-3.5 w-3.5" />
                     ) : (
                       <UserX className="h-3.5 w-3.5" />
                     )}
-                    {p.active ? ROLE_LABELS[p.role] : 'Inactivo'}
+                    {item.active ? ROLE_LABELS[item.role] : 'Inactivo'}
                   </span>
                 </div>
 
                 {!isEditingThis ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditing({
-                        user: p,
-                        fullName: p.full_name,
-                        role: p.role,
-                        active: p.active,
-                      })
-                    }
-                    className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-800 active:bg-stone-100"
-                  >
-                    <Shield className="h-4 w-4" />
-                    Editar rol o estado
-                  </button>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(item)}
+                      className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-800 active:bg-stone-100"
+                    >
+                      <Shield className="h-4 w-4" />
+                      Editar
+                    </button>
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingConfirm({
+                            kind: 'delete_whitelist',
+                            item,
+                          })
+                        }
+                        aria-label={`Quitar ${item.email}`}
+                        className="flex min-h-[44px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-rose-700 active:bg-rose-100"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div className="mt-3 space-y-3 border-t border-stone-100 pt-3">
                     <div>
@@ -196,10 +377,8 @@ export function UsersPanel() {
                       </label>
                       <input
                         type="text"
-                        value={editing.fullName}
-                        onChange={(e) =>
-                          setEditing({ ...editing, fullName: e.target.value })
-                        }
+                        value={editName}
+                        onChange={(e) => setEditName(e.target.value)}
                         className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
                       />
                     </div>
@@ -209,12 +388,9 @@ export function UsersPanel() {
                         Rol
                       </label>
                       <select
-                        value={editing.role}
+                        value={editRole}
                         onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            role: e.target.value as UserRole,
-                          })
+                          setEditRole(e.target.value as UserRole)
                         }
                         disabled={isSelf}
                         className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm disabled:bg-stone-100"
@@ -223,24 +399,17 @@ export function UsersPanel() {
                         <option value="encargado">Encargado (Mayordomo)</option>
                         <option value="operativo">Operativo (Auxiliar)</option>
                       </select>
-                      {isSelf && (
-                        <p className="mt-1 text-[11px] text-stone-500">
-                          No puedes quitarte el rol de admin a ti mismo.
-                        </p>
-                      )}
                     </div>
 
                     <label className="flex min-h-[44px] items-center justify-between rounded-xl border border-stone-200 px-3 py-2 text-sm">
                       <span className="font-medium text-stone-800">
-                        Usuario activo
+                        Acceso activo
                       </span>
                       <input
                         type="checkbox"
-                        checked={editing.active}
+                        checked={editActive}
                         disabled={isSelf}
-                        onChange={(e) =>
-                          setEditing({ ...editing, active: e.target.checked })
-                        }
+                        onChange={(e) => setEditActive(e.target.checked)}
                         className="h-5 w-5 accent-[#1b4332]"
                       />
                     </label>
@@ -248,14 +417,22 @@ export function UsersPanel() {
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
-                        onClick={() => setEditing(null)}
+                        onClick={() => setEditingEmail(null)}
                         className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold text-stone-700"
                       >
                         Cancelar
                       </button>
                       <button
                         type="button"
-                        onClick={() => setConfirmOpen(true)}
+                        onClick={() =>
+                          setPendingConfirm({
+                            kind: 'update_whitelist',
+                            item,
+                            fullName: editName.trim(),
+                            role: editRole,
+                            active: editActive,
+                          })
+                        }
                         className="min-h-[44px] rounded-xl bg-[#1b4332] px-3 py-2 text-sm font-semibold text-white"
                       >
                         Guardar
@@ -270,17 +447,14 @@ export function UsersPanel() {
       )}
 
       <ConfirmDialog
-        open={confirmOpen}
-        title="Confirmar cambios de usuario"
-        message={
-          editing
-            ? `¿Guardar cambios para ${editing.fullName || editing.user.email} (${ROLE_LABELS[editing.role]}, ${editing.active ? 'Activo' : 'Inactivo'})?`
-            : ''
-        }
-        confirmLabel="Sí, guardar"
+        open={pendingConfirm !== null}
+        title={confirmCopy.title}
+        message={confirmCopy.message}
+        confirmLabel={confirmCopy.danger ? 'Sí, confirmar' : 'Confirmar'}
+        danger={confirmCopy.danger}
         loading={saving}
-        onConfirm={() => void handleConfirmSave()}
-        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => void executeConfirm()}
+        onCancel={() => setPendingConfirm(null)}
       />
     </div>
   );
