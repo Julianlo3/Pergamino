@@ -592,7 +592,7 @@ export function HarvestsPanel() {
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
                 Esta entrega ya fue pagada. Solo puedes editar fecha, lote,
                 tanda o notas. Para corregir kilos o tarifa, anula primero el
-                pago en <strong>Café → Recolectores</strong>.
+                pago en <strong>Ayudante / Recolector</strong>.
               </div>
             )}
 
@@ -719,12 +719,12 @@ export function HarvestsPanel() {
                     <input
                       type="number"
                       inputMode="numeric"
-                      step="50"
+                      step="any"
                       min="0"
                       disabled={isEditingPaid}
                       value={rateInput}
                       onChange={(e) => setRateInput(e.target.value)}
-                      placeholder="Ej. 800"
+                      placeholder="Ej. 910"
                       required
                       className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold disabled:bg-stone-100"
                     />

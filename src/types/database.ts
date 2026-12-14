@@ -89,6 +89,7 @@ export interface Payment {
 export type AppTab =
   | 'recoleccion'
   | 'cafe'
+  | 'recolectores'
   | 'gastos'
   | 'ventas'
   | 'finanzas'

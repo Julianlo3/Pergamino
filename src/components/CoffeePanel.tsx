@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, MapPin, Package, RefreshCw, Users } from 'lucide-react';
+import { AlertCircle, MapPin, Package, RefreshCw } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import type {
   CoffeeBatch,
   CoffeeType,
   Harvest,
   Lot,
-  Payment,
   Worker,
 } from '../types/database';
 import { CoffeeBatchesSection } from './CoffeeBatchesSection';
 import { LotsSection } from './LotsSection';
-import { WorkersPaymentsSection } from './WorkersPaymentsSection';
 
-type CoffeeSubTab = 'tandas' | 'recolectores' | 'lotes';
+type CoffeeSubTab = 'tandas' | 'lotes';
 
 export function CoffeePanel() {
   const [subTab, setSubTab] = useState<CoffeeSubTab>('tandas');
@@ -25,76 +23,51 @@ export function CoffeePanel() {
   const [lots, setLots] = useState<Lot[]>([]);
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [unassignedHarvests, setUnassignedHarvests] = useState<Harvest[]>([]);
-  const [unpaidHarvests, setUnpaidHarvests] = useState<Harvest[]>([]);
-  const [payments, setPayments] = useState<Payment[]>([]);
 
   const fetchData = useCallback(async () => {
     if (!supabase) return;
     setLoading(true);
     setError(null);
 
-    const [
-      batchesRes,
-      typesRes,
-      lotsRes,
-      workersRes,
-      unassignedRes,
-      unpaidRes,
-      paymentsRes,
-    ] = await Promise.all([
-      supabase
-        .from('coffee_batches')
-        .select(
-          'id, code, coffee_type, source_batch_id, lot_id, process_date, input_kilos, initial_kilos, available_kilos, notes, created_at'
-        )
-        .order('process_date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(200),
-      supabase
-        .from('coffee_types')
-        .select('id, name, sort_order, active, created_at')
-        .order('sort_order', { ascending: true })
-        .order('name', { ascending: true }),
-      supabase
-        .from('lots')
-        .select('id, name, variety, area_ha, active, created_at')
-        .order('name', { ascending: true }),
-      supabase
-        .from('workers')
-        .select('id, name, phone, active, created_at')
-        .order('name', { ascending: true }),
-      supabase
-        .from('harvests')
-        .select(
-          'id, date, worker_id, lot_id, batch_id, coffee_type, kilos, rate_per_kilo, total_to_pay, paid, payment_id, paid_at, notes, created_at, created_by'
-        )
-        .is('batch_id', null)
-        .order('date', { ascending: false })
-        .limit(200),
-      supabase
-        .from('harvests')
-        .select(
-          'id, date, worker_id, lot_id, batch_id, coffee_type, kilos, rate_per_kilo, total_to_pay, paid, payment_id, paid_at, notes, created_at, created_by'
-        )
-        .eq('paid', false)
-        .order('date', { ascending: false })
-        .limit(300),
-      supabase
-        .from('payments')
-        .select('id, date, worker_id, amount, payment_method, notes, created_at')
-        .order('date', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(100),
-    ]);
+    const [batchesRes, typesRes, lotsRes, workersRes, unassignedRes] =
+      await Promise.all([
+        supabase
+          .from('coffee_batches')
+          .select(
+            'id, code, coffee_type, source_batch_id, lot_id, process_date, input_kilos, initial_kilos, available_kilos, notes, created_at'
+          )
+          .order('process_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .limit(200),
+        supabase
+          .from('coffee_types')
+          .select('id, name, sort_order, active, created_at')
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true }),
+        supabase
+          .from('lots')
+          .select('id, name, variety, area_ha, active, created_at')
+          .order('name', { ascending: true }),
+        supabase
+          .from('workers')
+          .select('id, name, phone, active, created_at')
+          .order('name', { ascending: true }),
+        supabase
+          .from('harvests')
+          .select(
+            'id, date, worker_id, lot_id, batch_id, coffee_type, kilos, rate_per_kilo, total_to_pay, paid, payment_id, paid_at, notes, created_at, created_by'
+          )
+          .is('batch_id', null)
+          .order('date', { ascending: false })
+          .limit(200),
+      ]);
 
     const firstError =
       batchesRes.error ??
       typesRes.error ??
       lotsRes.error ??
       workersRes.error ??
-      unassignedRes.error ??
-      unpaidRes.error ??
-      paymentsRes.error;
+      unassignedRes.error;
 
     if (firstError) {
       setError(`Error cargando datos: ${firstError.message}`);
@@ -115,12 +88,6 @@ export function CoffeePanel() {
     if (!unassignedRes.error) {
       setUnassignedHarvests((unassignedRes.data ?? []) as Harvest[]);
     }
-    if (!unpaidRes.error) {
-      setUnpaidHarvests((unpaidRes.data ?? []) as Harvest[]);
-    }
-    if (!paymentsRes.error) {
-      setPayments((paymentsRes.data ?? []) as Payment[]);
-    }
 
     setLoading(false);
   }, []);
@@ -134,10 +101,10 @@ export function CoffeePanel() {
       <div className="flex items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-bold text-stone-900">
-            Control del Café y Equipo
+            Control del Café
           </h1>
           <p className="text-xs text-stone-600">
-            Tandas, inventario general, recolectores y pagos.
+            Tandas, procesos, inventario general y lotes.
           </p>
         </div>
         <button
@@ -152,7 +119,7 @@ export function CoffeePanel() {
       </div>
 
       {/* Sub-navegación móvil */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-stone-200/75 p-1">
+      <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-stone-200/75 p-1">
         <button
           type="button"
           onClick={() => setSubTab('tandas')}
@@ -163,25 +130,7 @@ export function CoffeePanel() {
           }`}
         >
           <Package className="h-3.5 w-3.5" />
-          Tandas
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('recolectores')}
-          className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-xs font-bold transition ${
-            subTab === 'recolectores'
-              ? 'bg-white text-[#1b4332] shadow-xs'
-              : 'text-stone-600'
-          }`}
-        >
-          <Users className="h-3.5 w-3.5" />
-          Pagos
-          {unpaidHarvests.length > 0 && (
-            <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800">
-              {unpaidHarvests.length}
-            </span>
-          )}
+          Tandas e inventario
         </button>
 
         <button
@@ -212,16 +161,6 @@ export function CoffeePanel() {
           lots={lots}
           workers={workers}
           unassignedHarvests={unassignedHarvests}
-          loading={loading}
-          onRefresh={fetchData}
-        />
-      )}
-
-      {subTab === 'recolectores' && (
-        <WorkersPaymentsSection
-          workers={workers}
-          unpaidHarvests={unpaidHarvests}
-          payments={payments}
           loading={loading}
           onRefresh={fetchData}
         />

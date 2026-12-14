@@ -7,6 +7,7 @@ import {
   Receipt,
   Scale,
   ShoppingBag,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -14,6 +15,7 @@ import { ROLE_LABELS, type AppTab, type UserRole } from '../types/database';
 import { CoffeePanel } from './CoffeePanel';
 import { HarvestsPanel } from './HarvestsPanel';
 import { UsersPanel } from './UsersPanel';
+import { WorkersPanel } from './WorkersPanel';
 
 interface TabConfig {
   id: AppTab;
@@ -41,7 +43,16 @@ const ALL_TABS: TabConfig[] = [
     allowedRoles: ['admin', 'encargado'],
     phaseLabel: 'Fase 2',
     description:
-      'Recolectores (nombre y teléfono), pagos al final y control por tandas/general (cereza, secado, molienda).',
+      'Control por tandas/general (cereza, secado, molienda) y gestión de lotes.',
+  },
+  {
+    id: 'recolectores',
+    label: 'Ayudante',
+    icon: UserCheck,
+    allowedRoles: ['admin', 'encargado'],
+    phaseLabel: 'Fase 2',
+    description:
+      'Ayudantes y recolectores: personas, resumen de kilos, historial de entregas y pagos finales.',
   },
   {
     id: 'gastos',
@@ -151,6 +162,9 @@ export function AppShell() {
         ) : safeActiveTab === 'cafe' &&
           (role === 'admin' || role === 'encargado') ? (
           <CoffeePanel />
+        ) : safeActiveTab === 'recolectores' &&
+          (role === 'admin' || role === 'encargado') ? (
+          <WorkersPanel />
         ) : (
           currentTabInfo && (
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
@@ -202,7 +216,9 @@ export function AppShell() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-[60px] flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold transition ${
+                className={`flex min-h-[60px] flex-col items-center justify-center gap-1 px-0.5 py-2 font-semibold transition ${
+                  visibleTabs.length >= 6 ? 'text-[10px]' : 'text-[11px]'
+                } ${
                   isActive
                     ? 'text-[#1b4332]'
                     : 'text-stone-400 active:text-stone-700'
