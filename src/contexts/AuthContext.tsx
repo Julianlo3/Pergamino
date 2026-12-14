@@ -18,7 +18,6 @@ interface AuthContextValue {
   profileError: string | null;
   oauthError: string | null;
   clearOAuthError: () => void;
-  signIn: (email: string, password: string) => Promise<string | null>;
   signInWithGoogle: () => Promise<string | null>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -130,26 +129,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [loadProfile]);
 
-  const signIn = useCallback(async (email: string, password: string) => {
-    if (!supabase) {
-      return 'Supabase no está configurado en el entorno.';
-    }
-
-    const { error } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    if (error) {
-      if (error.message.toLowerCase().includes('invalid login credentials')) {
-        return 'Correo o contraseña incorrectos.';
-      }
-      return error.message;
-    }
-
-    return null;
-  }, []);
-
   const signInWithGoogle = useCallback(async () => {
     if (!supabase) {
       return 'Supabase no está configurado en el entorno.';
@@ -195,7 +174,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profileError,
         oauthError,
         clearOAuthError,
-        signIn,
         signInWithGoogle,
         signOut,
         refreshProfile,

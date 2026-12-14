@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Coffee, Lock, Mail, AlertCircle } from 'lucide-react';
+import { useState } from 'react';
+import { AlertCircle, Coffee } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 function GoogleIcon() {
@@ -26,10 +26,7 @@ function GoogleIcon() {
 }
 
 export function LoginScreen() {
-  const { signIn, signInWithGoogle, oauthError, clearOAuthError } = useAuth();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const { signInWithGoogle, oauthError, clearOAuthError } = useAuth();
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,24 +41,6 @@ export function LoginScreen() {
       setError(errMsg);
       setGoogleLoading(false);
     }
-  };
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    clearOAuthError();
-
-    if (!email.trim() || !password) {
-      setError('Ingresa tu correo y contraseña.');
-      return;
-    }
-
-    setSubmitting(true);
-    const errMsg = await signIn(email, password);
-    if (errMsg) {
-      setError(errMsg);
-    }
-    setSubmitting(false);
   };
 
   return (
@@ -90,75 +69,12 @@ export function LoginScreen() {
           <button
             type="button"
             onClick={() => void handleGoogleLogin()}
-            disabled={googleLoading || submitting}
-            className="flex min-h-[52px] w-full items-center justify-center gap-3 rounded-xl border border-stone-300 bg-white px-4 py-3 text-base font-semibold text-stone-800 shadow-xs active:bg-stone-100 disabled:opacity-60"
+            disabled={googleLoading}
+            className="flex min-h-[54px] w-full items-center justify-center gap-3 rounded-xl border border-stone-300 bg-white px-4 py-3 text-base font-semibold text-stone-800 shadow-xs active:bg-stone-100 disabled:opacity-60"
           >
             <GoogleIcon />
             {googleLoading ? 'Conectando con Google...' : 'Continuar con Google'}
           </button>
-
-          <div className="my-4 flex items-center gap-3">
-            <div className="h-px flex-1 bg-stone-200" />
-            <span className="text-xs font-medium text-stone-400">
-              o con correo y contraseña
-            </span>
-            <div className="h-px flex-1 bg-stone-200" />
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="email"
-                className="mb-1.5 block text-sm font-semibold text-stone-700"
-              >
-                Correo electrónico
-              </label>
-              <div className="relative">
-                <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-stone-400" />
-                <input
-                  id="email"
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nombre@correo.com"
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 py-3 pr-3.5 pl-11 text-base text-stone-900 outline-none focus:border-[#1b4332] focus:bg-white"
-                  required
-                />
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="password"
-                className="mb-1.5 block text-sm font-semibold text-stone-700"
-              >
-                Contraseña
-              </label>
-              <div className="relative">
-                <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-stone-400" />
-                <input
-                  id="password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 py-3 pr-3.5 pl-11 text-base text-stone-900 outline-none focus:border-[#1b4332] focus:bg-white"
-                  required
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={submitting || googleLoading}
-              className="min-h-[52px] w-full rounded-xl bg-[#1b4332] px-4 py-3 text-base font-semibold text-white shadow-xs active:bg-[#143326] disabled:opacity-60"
-            >
-              {submitting ? 'Ingresando...' : 'Iniciar sesión'}
-            </button>
-          </form>
         </div>
 
         <p className="mt-5 text-center text-xs text-stone-500">
