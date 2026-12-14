@@ -122,6 +122,41 @@ export interface Sale {
   created_by: string | null;
 }
 
+export interface OwnerFinancialSummary {
+  sales_total: number;
+  sales_kilos: number;
+  sales_count: number;
+  expenses_total: number;
+  expenses_count: number;
+  payments_total: number;
+  payments_count: number;
+  harvested_kilos: number;
+  harvested_total: number;
+  unpaid_total: number;
+  unpaid_kilos: number;
+  net_profit: number;
+  avg_sale_price_per_kilo: number;
+  cost_per_harvested_kilo: number;
+  expenses_by_category: Array<{
+    category_name: string;
+    total: number;
+    count: number;
+  }>;
+  sales_by_type: Array<{
+    coffee_type: string;
+    kilos: number;
+    total: number;
+    count: number;
+  }>;
+  monthly_series: Array<{
+    month: string;
+    income: number;
+    expenses: number;
+    payments: number;
+    net: number;
+  }>;
+}
+
 export type AppTab =
   | 'recoleccion'
   | 'cafe'
