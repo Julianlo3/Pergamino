@@ -1,210 +1,108 @@
-import { useEffect, useState } from 'react';
-import {
-  CheckCircle2,
-  Coffee,
-  Database,
-  Download,
-  RefreshCw,
-  Smartphone,
-  WifiOff,
-  AlertCircle,
-} from 'lucide-react';
-import {
-  checkSupabaseConnection,
-  isSupabaseConfigured,
-  type ConnectionCheckResult,
-} from './lib/supabase';
+import { AlertCircle, Coffee, RefreshCw } from 'lucide-react';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { isSupabaseConfigured } from './lib/supabase';
+import { LoginScreen } from './components/LoginScreen';
+import { AppShell } from './components/AppShell';
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
+function AppGate() {
+  const { session, profile, loading, profileError, signOut, refreshProfile } =
+    useAuth();
 
-function isRunningStandalone(): boolean {
-  if (typeof window === 'undefined') return false;
-  const nav = window.navigator as Navigator & { standalone?: boolean };
-  return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    nav.standalone === true
-  );
+  if (!isSupabaseConfigured) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#faf7f2] p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-amber-200 bg-white p-5 text-center shadow-xs">
+          <AlertCircle className="mx-auto h-10 w-10 text-amber-600" />
+          <h1 className="mt-3 text-lg font-bold text-stone-900">
+            Faltan variables de Supabase
+          </h1>
+          <p className="mt-1.5 text-sm text-stone-600">
+            Configura <code>VITE_SUPABASE_URL</code> y{' '}
+            <code>VITE_SUPABASE_ANON_KEY</code> en <code>.env.local</code> o en
+            Vercel.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#faf7f2] p-4 text-stone-600">
+        <Coffee className="h-10 w-10 animate-pulse text-[#1b4332]" />
+        <p className="mt-3 text-sm font-medium">Cargando Pergamino...</p>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <LoginScreen />;
+  }
+
+  if (profileError || !profile) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#faf7f2] p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
+          <AlertCircle className="h-8 w-8 text-amber-600" />
+          <h1 className="mt-3 text-lg font-bold text-stone-900">
+            Perfil no disponible
+          </h1>
+          <p className="mt-1.5 text-sm text-stone-600">
+            {profileError ??
+              'No encontramos un perfil activo para tu cuenta en Supabase.'}
+          </p>
+          <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => void refreshProfile()}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-semibold text-stone-800"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Reintentar
+            </button>
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="min-h-[44px] rounded-xl bg-[#1b4332] px-3 py-2 text-sm font-semibold text-white"
+            >
+              Salir
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!profile.active) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[#faf7f2] p-4">
+        <div className="w-full max-w-sm rounded-2xl border border-rose-200 bg-white p-5 text-center shadow-xs">
+          <AlertCircle className="mx-auto h-10 w-10 text-rose-600" />
+          <h1 className="mt-3 text-lg font-bold text-stone-900">
+            Usuario desactivado
+          </h1>
+          <p className="mt-1.5 text-sm text-stone-600">
+            Tu acceso fue deshabilitado por el administrador de la finca.
+          </p>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="mt-4 min-h-[48px] w-full rounded-xl bg-[#1b4332] px-4 py-2.5 text-sm font-semibold text-white"
+          >
+            Cerrar sesión
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return <AppShell />;
 }
 
 export default function App() {
-  const [installPrompt, setInstallPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(isRunningStandalone);
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-  const [checkingDb, setCheckingDb] = useState(false);
-  const [dbStatus, setDbStatus] = useState<ConnectionCheckResult | null>(null);
-
-  useEffect(() => {
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
-    const handleInstalled = () => {
-      setIsInstalled(true);
-      setInstallPrompt(null);
-    };
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleInstalled);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleInstalled);
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
-  const handleTestConnection = async () => {
-    setCheckingDb(true);
-    const result = await checkSupabaseConnection();
-    setDbStatus(result);
-    setCheckingDb(false);
-  };
-
-  useEffect(() => {
-    void handleTestConnection();
-  }, []);
-
-  const handleInstallClick = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice.outcome === 'accepted') {
-      setInstallPrompt(null);
-    }
-  };
-
   return (
-    <div className="min-h-dvh bg-[#faf7f2] px-4 py-6 text-stone-900">
-      <main className="mx-auto flex w-full max-w-md flex-col gap-4">
-        <header className="rounded-2xl bg-[#1b4332] p-5 text-[#faf7f2] shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#2d6a4f]">
-              <Coffee className="h-7 w-7 text-[#f4d3a1]" />
-            </div>
-            <div>
-              <span className="text-xs font-medium uppercase tracking-wider text-[#b7e4c7]">
-                Fase 0 • Base PWA
-              </span>
-              <h1 className="text-2xl font-bold leading-tight">Pergamino</h1>
-            </div>
-          </div>
-          <p className="mt-3 text-sm text-[#d8f3dc]">
-            Gestión diaria de recolección, beneficio, inventario y finanzas de
-            la finca cafetera.
-          </p>
-        </header>
-
-        {!isOnline && (
-          <div className="flex items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900">
-            <WifiOff className="h-5 w-5 shrink-0" />
-            <span>Sin conexión a internet en este momento.</span>
-          </div>
-        )}
-
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-          <div className="flex items-start gap-3">
-            <Smartphone className="mt-0.5 h-6 w-6 shrink-0 text-[#1b4332]" />
-            <div className="flex-1">
-              <h2 className="text-base font-semibold">Instalación en celular</h2>
-              {isInstalled ? (
-                <p className="mt-1 flex items-center gap-1.5 text-sm font-medium text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4" />
-                  App abierta en modo instalado.
-                </p>
-              ) : (
-                <p className="mt-1 text-sm text-stone-600">
-                  En Android (Chrome) toca <strong>Instalar app</strong> en el
-                  menú del navegador. En iPhone (Safari) toca{' '}
-                  <strong>Compartir → Agregar a inicio</strong>.
-                </p>
-              )}
-
-              {installPrompt && !isInstalled && (
-                <button
-                  type="button"
-                  onClick={handleInstallClick}
-                  className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#1b4332] px-4 py-3 text-base font-semibold text-white active:bg-[#143326]"
-                >
-                  <Download className="h-5 w-5" />
-                  Instalar en este celular
-                </button>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-          <div className="flex items-start gap-3">
-            <Database className="mt-0.5 h-6 w-6 shrink-0 text-[#5c3a21]" />
-            <div className="flex-1">
-              <h2 className="text-base font-semibold">Conexión con Supabase</h2>
-
-              {!isSupabaseConfigured ? (
-                <div className="mt-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
-                  <p className="flex items-center gap-1.5 font-medium">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    Pendiente configurar credenciales
-                  </p>
-                  <p className="mt-1 text-xs text-amber-800">
-                    Agrega <code>VITE_SUPABASE_URL</code> y{' '}
-                    <code>VITE_SUPABASE_ANON_KEY</code> en <code>.env.local</code>{' '}
-                    (y en Vercel cuando publiques).
-                  </p>
-                </div>
-              ) : (
-                <div
-                  className={`mt-2 rounded-xl p-3 text-sm ${
-                    dbStatus?.ok
-                      ? 'bg-emerald-50 text-emerald-800'
-                      : 'bg-rose-50 text-rose-800'
-                  }`}
-                >
-                  <p className="flex items-center gap-1.5 font-medium">
-                    {dbStatus?.ok ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    ) : (
-                      <AlertCircle className="h-4 w-4 shrink-0" />
-                    )}
-                    {dbStatus?.message ?? 'Verificando conexión...'}
-                  </p>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={handleTestConnection}
-                disabled={checkingDb}
-                className="mt-3 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border border-stone-300 bg-stone-50 px-4 py-3 text-sm font-semibold text-stone-800 active:bg-stone-100 disabled:opacity-60"
-              >
-                <RefreshCw
-                  className={`h-4 w-4 ${checkingDb ? 'animate-spin' : ''}`}
-                />
-                {checkingDb ? 'Probando conexión...' : 'Probar conexión'}
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <footer className="rounded-2xl border border-stone-200/80 bg-stone-100/70 p-4 text-xs text-stone-600">
-          <p className="font-semibold text-stone-700">Siguiente paso (HITL):</p>
-          <p className="mt-1">
-            Conectar tu repositorio en Vercel, abrir la URL desde tu celular,
-            instalarla en la pantalla de inicio y confirmar conexión con
-            Supabase antes de pasar a la Fase 1.
-          </p>
-        </footer>
-      </main>
-    </div>
+    <AuthProvider>
+      <AppGate />
+    </AuthProvider>
   );
 }
