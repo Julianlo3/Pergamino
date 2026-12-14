@@ -13,7 +13,9 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { ROLE_LABELS, type AppTab, type UserRole } from '../types/database';
 import { CoffeePanel } from './CoffeePanel';
+import { ExpensesPanel } from './ExpensesPanel';
 import { HarvestsPanel } from './HarvestsPanel';
+import { SalesPanel } from './SalesPanel';
 import { UsersPanel } from './UsersPanel';
 import { WorkersPanel } from './WorkersPanel';
 
@@ -165,6 +167,11 @@ export function AppShell() {
         ) : safeActiveTab === 'recolectores' &&
           (role === 'admin' || role === 'encargado') ? (
           <WorkersPanel />
+        ) : safeActiveTab === 'gastos' ? (
+          <ExpensesPanel />
+        ) : safeActiveTab === 'ventas' &&
+          (role === 'admin' || role === 'encargado') ? (
+          <SalesPanel />
         ) : (
           currentTabInfo && (
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">

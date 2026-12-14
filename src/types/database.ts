@@ -86,6 +86,42 @@ export interface Payment {
   created_at: string;
 }
 
+export interface ExpenseCategory {
+  id: string;
+  name: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface Expense {
+  id: string;
+  date: string;
+  category_id: string | null;
+  category_name: string;
+  description: string;
+  amount: number;
+  payment_method: PaymentMethod;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
+export interface Sale {
+  id: string;
+  date: string;
+  payment_date: string;
+  payment_method: PaymentMethod;
+  batch_id: string | null;
+  coffee_type: string;
+  kilos: number;
+  unit_price: number;
+  total_amount: number;
+  buyer_name: string;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
 export type AppTab =
   | 'recoleccion'
   | 'cafe'
