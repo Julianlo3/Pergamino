@@ -3,7 +3,10 @@ import {
   AlertCircle,
   ArrowRightLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Edit3,
+  History,
   Layers,
   PackagePlus,
   Settings2,
@@ -111,6 +114,9 @@ export function CoffeeBatchesSection({
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmState | null>(
     null
   );
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(
+    null
+  );
 
   const activeLots = useMemo(() => lots.filter((l) => l.active), [lots]);
   const lotsMap = useMemo(() => new Map(lots.map((l) => [l.id, l])), [lots]);
@@ -122,6 +128,69 @@ export function CoffeeBatchesSection({
     () => new Map(batches.map((b) => [b.id, b])),
     [batches]
   );
+
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, CoffeeBatch[]>();
+    for (const b of batches) {
+      if (!b.source_batch_id) continue;
+      const list = map.get(b.source_batch_id) ?? [];
+      list.push(b);
+      map.set(b.source_batch_id, list);
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          a.process_date.localeCompare(b.process_date) ||
+          a.created_at.localeCompare(b.created_at)
+      );
+    }
+    return map;
+  }, [batches]);
+
+  const getBatchTimeline = useMemo(() => {
+    return (batchId: string) => {
+      const start = batchesMap.get(batchId);
+      if (!start) return [];
+
+      let root = start;
+      const upVisited = new Set<string>([root.id]);
+      while (root.source_batch_id) {
+        const parent = batchesMap.get(root.source_batch_id);
+        if (!parent || upVisited.has(parent.id)) break;
+        upVisited.add(parent.id);
+        root = parent;
+      }
+
+      const nodes: Array<{
+        batch: CoffeeBatch;
+        yieldPct: number | null;
+      }> = [];
+      const downVisited = new Set<string>();
+      const queue: CoffeeBatch[] = [root];
+
+      while (queue.length > 0) {
+        const current = queue.shift();
+        if (!current || downVisited.has(current.id)) continue;
+        downVisited.add(current.id);
+
+        const initial = Number(current.initial_kilos) || 0;
+        const input = Number(current.input_kilos) || 0;
+        const yieldPct =
+          input > 0 ? Math.round((initial / input) * 1000) / 10 : null;
+
+        nodes.push({ batch: current, yieldPct });
+
+        const children = childrenByParent.get(current.id) ?? [];
+        for (const child of children) {
+          if (!downVisited.has(child.id)) {
+            queue.push(child);
+          }
+        }
+      }
+
+      return nodes;
+    };
+  }, [batchesMap, childrenByParent]);
 
   const activeTypeNames = useMemo(() => {
     const list = coffeeTypes.filter((t) => t.active).map((t) => t.name);
@@ -1125,6 +1194,9 @@ export function CoffeeBatchesSection({
               batch.input_kilos && Number(batch.input_kilos) > 0
                 ? Math.round((initial / Number(batch.input_kilos)) * 1000) / 10
                 : null;
+            const timeline = getBatchTimeline(batch.id);
+            const hasChain = timeline.length > 1;
+            const isHistoryOpen = expandedHistoryId === batch.id;
 
             return (
               <article
@@ -1175,6 +1247,104 @@ export function CoffeeBatchesSection({
                   <p className="mt-1.5 text-xs text-stone-600">{batch.notes}</p>
                 )}
 
+                {hasChain && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[11px]">
+                    {timeline.map((node, idx) => {
+                      const isCurrent = node.batch.id === batch.id;
+                      return (
+                        <span
+                          key={node.batch.id}
+                          className="inline-flex items-center gap-1"
+                        >
+                          {idx > 0 && (
+                            <span className="text-stone-400">→</span>
+                          )}
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-semibold ${
+                              isCurrent
+                                ? 'bg-[#1b4332] text-white'
+                                : Number(node.batch.available_kilos) > 0
+                                  ? 'bg-emerald-50 text-emerald-800'
+                                  : 'bg-stone-100 text-stone-500'
+                            }`}
+                          >
+                            {node.batch.coffee_type}
+                          </span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {isHistoryOpen && (
+                  <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
+                    <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-800">
+                      <History className="h-3.5 w-3.5 text-[#1b4332]" />
+                      Historial completo de la tanda ({timeline.length}{' '}
+                      {timeline.length === 1 ? 'etapa' : 'etapas'})
+                    </p>
+                    <ol className="space-y-2.5 border-l-2 border-emerald-200 pl-3">
+                      {timeline.map((node, idx) => {
+                        const stepBatch = node.batch;
+                        const isCurrent = stepBatch.id === batch.id;
+                        const stepAvail = Number(stepBatch.available_kilos) || 0;
+                        const stepInit = Number(stepBatch.initial_kilos) || 0;
+                        return (
+                          <li key={stepBatch.id} className="relative text-xs">
+                            <span
+                              className={`absolute -left-[17px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white ${
+                                isCurrent
+                                  ? 'bg-[#1b4332]'
+                                  : stepAvail > 0
+                                    ? 'bg-emerald-500'
+                                    : 'bg-stone-300'
+                              }`}
+                            />
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-bold text-stone-900">
+                                  {idx + 1}. {stepBatch.coffee_type}{' '}
+                                  <span className="font-medium text-stone-500">
+                                    ({stepBatch.code})
+                                  </span>
+                                  {isCurrent && (
+                                    <span className="ml-1.5 rounded-md bg-[#1b4332] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                      Viendo esta
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-[11px] text-stone-500">
+                                  {formatDateShort(stepBatch.process_date)}
+                                  {stepBatch.input_kilos
+                                    ? ` · Entraron ${formatKilos(stepBatch.input_kilos)} → Salieron ${formatKilos(stepInit)}`
+                                    : ` · Inicial: ${formatKilos(stepInit)}`}
+                                  {node.yieldPct !== null
+                                    ? ` (${node.yieldPct}%)`
+                                    : ''}
+                                </p>
+                                {stepBatch.notes && (
+                                  <p className="mt-0.5 text-[11px] italic text-stone-500">
+                                    {stepBatch.notes}
+                                  </p>
+                                )}
+                              </div>
+                              <span
+                                className={`shrink-0 font-bold ${
+                                  stepAvail > 0
+                                    ? 'text-[#1b4332]'
+                                    : 'text-stone-400'
+                                }`}
+                              >
+                                {formatKilos(stepAvail)} disp.
+                              </span>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                )}
+
                 <div className="mt-3 flex flex-wrap gap-2">
                   {avail > 0 && (
                     <button
@@ -1186,6 +1356,22 @@ export function CoffeeBatchesSection({
                       Pasar a proceso
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedHistoryId(isHistoryOpen ? null : batch.id)
+                    }
+                    className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    Historial{hasChain ? ` (${timeline.length})` : ''}
+                    {isHistoryOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                  </button>
 
                   <button
                     type="button"
