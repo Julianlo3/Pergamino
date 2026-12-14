@@ -1,0 +1,9 @@
+# Documentación local de contexto y planeación
+contexto/
+
+# Dependencias, compilación y variables privadas
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
