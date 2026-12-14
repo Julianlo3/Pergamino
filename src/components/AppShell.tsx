@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ROLE_LABELS, type AppTab, type UserRole } from '../types/database';
+import { CoffeePanel } from './CoffeePanel';
+import { HarvestsPanel } from './HarvestsPanel';
 import { UsersPanel } from './UsersPanel';
 
 interface TabConfig {
@@ -144,6 +146,11 @@ export function AppShell() {
       <main className="mx-auto w-full max-w-md px-4 pt-4">
         {safeActiveTab === 'usuarios' && role === 'admin' ? (
           <UsersPanel />
+        ) : safeActiveTab === 'recoleccion' ? (
+          <HarvestsPanel />
+        ) : safeActiveTab === 'cafe' &&
+          (role === 'admin' || role === 'encargado') ? (
+          <CoffeePanel />
         ) : (
           currentTabInfo && (
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
@@ -165,12 +172,11 @@ export function AppShell() {
 
               <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs text-stone-600">
                 <p className="font-semibold text-stone-800">
-                  Estado de Fase 1 (Seguridad y Roles)
+                  Próxima fase por activar
                 </p>
                 <p className="mt-1">
-                  Sesión iniciada correctamente. Solo ves las pestañas y datos
-                  permitidos para tu rol tanto en pantalla como en la base de
-                  datos.
+                  Sesión iniciada correctamente. Este módulo se habilitará en la{' '}
+                  {currentTabInfo.phaseLabel}.
                 </p>
               </div>
             </section>
