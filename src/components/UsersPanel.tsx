@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   MailPlus,
   RefreshCw,
@@ -28,7 +29,8 @@ type ConfirmAction =
       role: UserRole;
       active: boolean;
     }
-  | { kind: 'delete_whitelist'; item: AllowedEmail };
+  | { kind: 'delete_whitelist'; item: AllowedEmail }
+  | { kind: 'reset_operational_data'; clearWorkersAndLots: boolean };
 
 export function UsersPanel() {
   const { user: currentUser, refreshProfile } = useAuth();
@@ -51,6 +53,8 @@ export function UsersPanel() {
     null
   );
   const [saving, setSaving] = useState(false);
+  const [clearWorkersAndLots, setClearWorkersAndLots] = useState(true);
+  const [resetConfirmWord, setResetConfirmWord] = useState('');
 
   const currentUserEmail = currentUser?.email?.toLowerCase().trim() ?? '';
 
@@ -174,6 +178,25 @@ export function UsersPanel() {
         setEditingEmail(null);
         setFeedback(`Se revocó el acceso a ${pendingConfirm.item.email}.`);
       }
+    } else if (pendingConfirm.kind === 'reset_operational_data') {
+      const { data: resetData, error: rpcErr } = await supabase.rpc(
+        'admin_reset_operational_data',
+        { p_clear_workers_and_lots: pendingConfirm.clearWorkersAndLots }
+      );
+
+      if (rpcErr) {
+        setError(`No se pudieron borrar los datos: ${rpcErr.message}`);
+      } else {
+        const counts = (resetData ?? {}) as Record<string, number>;
+        setResetConfirmWord('');
+        setFeedback(
+          `Datos eliminados: ${counts.harvests ?? 0} recolecciones, ${counts.batches ?? 0} tandas, ${counts.payments ?? 0} pagos, ${counts.expenses ?? 0} gastos, ${counts.sales ?? 0} ventas${
+            pendingConfirm.clearWorkersAndLots
+              ? `, ${counts.workers ?? 0} recolectores y ${counts.lots ?? 0} lotes`
+              : ''
+          }. Usuarios, roles y lista blanca intactos.`
+        );
+      }
     }
 
     setSaving(false);
@@ -199,6 +222,15 @@ export function UsersPanel() {
         title: 'Confirmar cambios',
         message: `¿Guardar cambios para ${pendingConfirm.item.email} (${ROLE_LABELS[pendingConfirm.role]}, ${pendingConfirm.active ? 'Activo' : 'Inactivo'})?`,
         danger: !pendingConfirm.active,
+      };
+    }
+    if (pendingConfirm.kind === 'reset_operational_data') {
+      return {
+        title: 'Borrar datos operativos',
+        message: pendingConfirm.clearWorkersAndLots
+          ? 'Se borrarán PERMANENTEMENTE recolecciones, tandas, pagos, gastos, ventas, recolectores y lotes. Se conservarán usuarios, roles, lista blanca, tipos de café y categorías.'
+          : 'Se borrarán PERMANENTEMENTE recolecciones, tandas, pagos, gastos y ventas. Se conservarán recolectores, lotes, usuarios, roles y lista blanca.',
+        danger: true,
       };
     }
     return {
@@ -445,6 +477,66 @@ export function UsersPanel() {
           })}
         </div>
       )}
+
+      {/* Zona de administración: Limpieza de datos de prueba */}
+      <section className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/50 p-4 shadow-xs">
+        <div className="flex items-start gap-2">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-700" />
+          <div>
+            <h3 className="text-sm font-bold text-rose-950">
+              Reiniciar datos de la finca (Solo Dueño)
+            </h3>
+            <p className="mt-0.5 text-xs text-rose-900">
+              Borra toda la información operativa de prueba (recolecciones,
+              tandas, pagos, gastos y ventas).{' '}
+              <strong>
+                Conserva intactos usuarios, roles, lista blanca, tipos de café y
+                categorías de gastos.
+              </strong>
+            </p>
+          </div>
+        </div>
+
+        <label className="flex min-h-[42px] cursor-pointer items-center justify-between gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs">
+          <span className="font-medium text-stone-800">
+            Borrar también recolectores y lotes
+          </span>
+          <input
+            type="checkbox"
+            checked={clearWorkersAndLots}
+            onChange={(e) => setClearWorkersAndLots(e.target.checked)}
+            className="h-4 w-4 accent-rose-600"
+          />
+        </label>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-rose-900">
+            Para habilitar el botón escribe <code>BORRAR</code>:
+          </label>
+          <input
+            type="text"
+            value={resetConfirmWord}
+            onChange={(e) => setResetConfirmWord(e.target.value)}
+            placeholder="Escribe BORRAR"
+            className="min-h-[42px] w-full rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-sm uppercase"
+          />
+        </div>
+
+        <button
+          type="button"
+          disabled={resetConfirmWord.trim().toUpperCase() !== 'BORRAR' || saving}
+          onClick={() =>
+            setPendingConfirm({
+              kind: 'reset_operational_data',
+              clearWorkersAndLots,
+            })
+          }
+          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white active:bg-rose-700 disabled:opacity-40"
+        >
+          <Trash2 className="h-4 w-4" />
+          Borrar todos los datos operativos
+        </button>
+      </section>
 
       <ConfirmDialog
         open={pendingConfirm !== null}
