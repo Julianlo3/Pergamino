@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   AlertCircle,
   Calendar,
-  CheckCircle2,
   Edit3,
   Package,
-  Plus,
   RefreshCw,
   ShoppingBag,
   Trash2,
@@ -28,6 +26,14 @@ import {
   type Sale,
 } from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AvatarInitials } from './ui/AvatarInitials';
+import { BottomSheet } from './ui/BottomSheet';
+import { groupByDate } from './ui/dateLabel';
+import { Fab } from './ui/Fab';
+import { FilterChips } from './ui/FilterChips';
+import { EmptyState, ListSkeleton } from './ui/ListStates';
+import { SegmentedControl } from './ui/SegmentedControl';
+import { Toast } from './ui/Toast';
 
 type DateRangeFilter = 'today' | 'week' | 'month' | 'all' | 'custom';
 
@@ -67,9 +73,11 @@ export function SalesPanel() {
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('today');
   const [customDate, setCustomDate] = useState(todayStr);
 
-  // Formulario venta
+  // Sheets de formulario y detalle
   const [editingItem, setEditingItem] = useState<Sale | null>(null);
-  const [formOpen, setFormOpen] = useState(true);
+  const [formOpen, setFormOpen] = useState(false);
+  const [detailItem, setDetailItem] = useState<Sale | null>(null);
+
   const [date, setDate] = useState(todayStr);
   const [paymentDate, setPaymentDate] = useState(todayStr);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('efectivo');
@@ -155,7 +163,6 @@ export function SalesPanel() {
     [batches]
   );
 
-  // Tandas seleccionables: con saldo > 0, o la tanda actual si se está editando
   const selectableBatches = useMemo(() => {
     return batches.filter(
       (b) =>
@@ -164,7 +171,6 @@ export function SalesPanel() {
     );
   }, [batches, editingItem]);
 
-  // Inventario general por tipo de café
   const inventoryByType = useMemo(() => {
     const map = new Map<string, number>();
     for (const b of batches) {
@@ -207,9 +213,21 @@ export function SalesPanel() {
     setNotes('');
   }, [batches, coffeeTypes]);
 
-  const startEdit = (item: Sale) => {
-    setEditingItem(item);
+  const openCreateSheet = () => {
+    resetForm();
+    setError(null);
     setFormOpen(true);
+  };
+
+  const closeFormSheet = () => {
+    setFormOpen(false);
+    setError(null);
+    resetForm();
+  };
+
+  const startEdit = (item: Sale) => {
+    setDetailItem(null);
+    setEditingItem(item);
     setDate(item.date);
     setPaymentDate(item.payment_date);
     setPaymentMethod(item.payment_method);
@@ -221,10 +239,9 @@ export function SalesPanel() {
     setNotes(item.notes ?? '');
     setError(null);
     setFeedback(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setFormOpen(true);
   };
 
-  // Kilos efectivos disponibles en la tanda seleccionada (sumando los propios de la venta si se está editando esa misma tanda)
   const selectedBatch = batchId ? batchesMap.get(batchId) : null;
   const maxBatchKilos = useMemo(() => {
     if (!selectedBatch) return null;
@@ -309,11 +326,10 @@ export function SalesPanel() {
     }
 
     localStorage.setItem(LAST_SALE_PRICE_KEY, String(unitPrice));
-    setKilosInput('');
-    setBuyerName('');
-    setNotes('');
+    setFormOpen(false);
+    resetForm();
     setFeedback(
-      `Venta de contado registrada: ${formatKilos(kilos)} a ${cleanBuyer} (${formatCOP(Math.round(kilos * unitPrice))}).`
+      `Venta guardada: ${formatKilos(kilos)} a ${cleanBuyer} (${formatCOP(Math.round(kilos * unitPrice))})`
     );
     await fetchData();
   };
@@ -337,8 +353,9 @@ export function SalesPanel() {
           LAST_SALE_PRICE_KEY,
           String(pendingConfirm.payload.unit_price)
         );
+        setFormOpen(false);
         resetForm();
-        setFeedback('Venta actualizada y saldo de inventario ajustado.');
+        setFeedback('Venta actualizada.');
       }
     } else if (pendingConfirm.kind === 'delete') {
       const { error: deleteErr } = await supabase
@@ -350,11 +367,11 @@ export function SalesPanel() {
         setError(`No se pudo eliminar la venta: ${deleteErr.message}`);
       } else {
         if (editingItem?.id === pendingConfirm.item.id) {
+          setFormOpen(false);
           resetForm();
         }
-        setFeedback(
-          'Venta eliminada y kilos devueltos al inventario de la tanda.'
-        );
+        setDetailItem(null);
+        setFeedback('Venta eliminada y kilos devueltos a inventario.');
       }
     }
 
@@ -378,6 +395,8 @@ export function SalesPanel() {
     });
   }, [sales, isAdmin, dateFilter, todayStr, weekAgoStr, monthAgoStr, customDate]);
 
+  const groupedSales = useMemo(() => groupByDate(filteredSales), [filteredSales]);
+
   const summary = useMemo(() => {
     let totalKilos = 0;
     let totalAmount = 0;
@@ -388,458 +407,493 @@ export function SalesPanel() {
     return { count: filteredSales.length, totalKilos, totalAmount };
   }, [filteredSales]);
 
+  const periodCaption = !isAdmin
+    ? 'Hoy'
+    : dateFilter === 'today'
+      ? 'Hoy'
+      : dateFilter === 'week'
+        ? 'Últimos 7 días'
+        : dateFilter === 'month'
+          ? 'Últimos 30 días'
+          : dateFilter === 'custom'
+            ? formatDateShort(customDate)
+            : 'Todas';
+
   const confirmCopy = (() => {
     if (!pendingConfirm) return { title: '', message: '', danger: false };
     if (pendingConfirm.kind === 'update') {
       const tot =
         pendingConfirm.payload.kilos * pendingConfirm.payload.unit_price;
       return {
-        title: 'Confirmar edición de venta',
-        message: `¿Guardar cambios en la venta a ${pendingConfirm.payload.buyer_name} (${formatKilos(pendingConfirm.payload.kilos)} por ${formatCOP(tot)})? El inventario se recalculará automáticamente.`,
+        title: 'Guardar cambios',
+        message: `¿Confirmar cambios en la venta a ${pendingConfirm.payload.buyer_name} (${formatKilos(pendingConfirm.payload.kilos)} por ${formatCOP(tot)})?`,
         danger: false,
       };
     }
     return {
       title: 'Eliminar venta',
-      message: `¿Eliminar la venta a ${pendingConfirm.item.buyer_name} (${formatKilos(pendingConfirm.item.kilos)})? Si estaba ligada a una tanda, los kilos volverán al inventario.`,
+      message: `¿Eliminar la venta a ${pendingConfirm.item.buyer_name} (${formatKilos(pendingConfirm.item.kilos)})? Si estaba en una tanda, los kilos volverán al inventario.`,
       danger: true,
     };
   })();
 
+  const detailBatch = detailItem?.batch_id
+    ? batchesMap.get(detailItem.batch_id)
+    : null;
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-stone-900">
-            Ventas de Contado
-          </h1>
-          <p className="text-xs text-stone-600">
-            {isAdmin
-              ? 'Solo por kilos y de contado, con descuento automático.'
-              : 'Solo puedes ver y registrar ventas de hoy.'}
-          </p>
+      {/* Summary card */}
+      <section className="rounded-[22px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+        <div className="grid grid-cols-2 divide-x divide-[#edf0ec]">
+          <div className="pr-3">
+            <p className="text-xs font-medium text-[#5a655e]">
+              Vendido · {periodCaption}
+            </p>
+            <p className="tabular-nums mt-1 text-[24px] font-extrabold leading-none tracking-[-0.03em] text-[#0f6a44]">
+              {formatCOP(summary.totalAmount)}
+            </p>
+            <p className="mt-1.5 text-xs text-[#7c8780]">
+              {summary.count} {summary.count === 1 ? 'venta' : 'ventas'}
+            </p>
+          </div>
+
+          <div className="pl-4">
+            <p className="text-xs font-medium text-[#5a655e]">Kilos vendidos</p>
+            <p className="tabular-nums mt-1 text-[24px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+              {formatKilos(summary.totalKilos)}
+            </p>
+            <p className="mt-1.5 truncate text-xs text-[#7c8780]">
+              {inventoryByType.length > 0
+                ? `${formatKilos(inventoryByType[0][1])} disp. ${inventoryByType[0][0]}`
+                : 'Sin stock en tandas'}
+            </p>
+          </div>
         </div>
+      </section>
+
+      {/* Filters */}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          {isAdmin ? (
+            <FilterChips
+              options={[
+                { value: 'today', label: 'Hoy' },
+                { value: 'week', label: '7 días' },
+                { value: 'month', label: '30 días' },
+                { value: 'all', label: 'Todas' },
+                { value: 'custom', label: 'Fecha' },
+              ]}
+              value={dateFilter}
+              onChange={setDateFilter}
+            />
+          ) : (
+            <span className="inline-flex min-h-[34px] items-center rounded-full bg-white px-3.5 text-xs font-semibold text-[#5a655e] ring-1 ring-[#e2e5e0]">
+              Mostrando ventas de hoy
+            </span>
+          )}
+        </div>
+
         <button
           type="button"
           onClick={() => void fetchData()}
           disabled={loading}
-          className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 active:bg-stone-100"
+          aria-label="Actualizar"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Actualizar
         </button>
       </div>
 
-      {/* Resumen de ventas */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="rounded-2xl border border-emerald-900/10 bg-[#1b4332] p-3.5 text-white shadow-xs">
-          <p className="text-[11px] font-medium text-[#b7e4c7]">
-            Vendido ({isAdmin ? (dateFilter === 'today' ? 'hoy' : 'filtro') : 'hoy'})
-          </p>
-          <p className="mt-1 text-xl font-extrabold">
-            {formatCOP(summary.totalAmount)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-[#d8f3dc]">
-            {summary.count} {summary.count === 1 ? 'venta' : 'ventas'}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-          <p className="text-[11px] font-medium text-stone-500">
-            Kilos vendidos
-          </p>
-          <p className="mt-1 text-xl font-extrabold text-stone-900">
-            {formatKilos(summary.totalKilos)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-stone-500">
-            {inventoryByType.length > 0
-              ? `Disp: ${inventoryByType
-                  .slice(0, 2)
-                  .map(([t, k]) => `${formatKilos(k)} ${t}`)
-                  .join(' · ')}`
-              : 'Sin inventario en tandas'}
-          </p>
-        </div>
-      </div>
-
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+      {isAdmin && dateFilter === 'custom' && (
+        <div className="flex items-center gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">
+          <Calendar className="h-4 w-4 shrink-0 text-[#5a655e]" />
+          <input
+            type="date"
+            value={customDate}
+            onChange={(e) => setCustomDate(e.target.value)}
+            className="min-h-[36px] flex-1 bg-transparent text-sm font-medium text-[#111814] outline-none"
+          />
         </div>
       )}
 
-      {feedback && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
-      {/* Formulario de venta */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setFormOpen((v) => !v)}
-            className="flex items-center gap-2 text-left text-sm font-bold text-stone-900"
-          >
-            <ShoppingBag className="h-4 w-4 text-[#1b4332]" />
-            {editingItem ? 'Editar venta' : 'Nueva venta de contado'}
-          </button>
-          {editingItem ? (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-700"
-            >
-              Cancelar edición
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setFormOpen((v) => !v)}
-              className="text-xs font-semibold text-[#1b4332]"
-            >
-              {formOpen ? 'Ocultar' : 'Mostrar'}
-            </button>
-          )}
-        </div>
-
-        {formOpen && (
-          <form onSubmit={handleSubmit} className="mt-3 space-y-3">
-            {/* Tanda a descontar */}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Tanda de inventario a descontar
-              </label>
-              <select
-                value={batchId}
-                onChange={(e) => handleBatchSelect(e.target.value)}
-                className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-              >
-                {selectableBatches.map((b) => {
-                  const effAvail =
-                    editingItem && editingItem.batch_id === b.id
-                      ? Number(b.available_kilos) + Number(editingItem.kilos)
-                      : Number(b.available_kilos);
-                  return (
-                    <option key={b.id} value={b.id}>
-                      {b.code} · {b.coffee_type} ({formatKilos(effAvail)}{' '}
-                      disp.)
-                    </option>
-                  );
-                })}
-                <option value="">
-                  Sin descontar de tanda (registro manual)
-                </option>
-              </select>
-
-              {selectedBatch && maxBatchKilos !== null && (
-                <p
-                  className={`mt-1 text-xs font-semibold ${
-                    remainingAfterSale !== null && remainingAfterSale < 0
-                      ? 'text-rose-700'
-                      : 'text-[#1b4332]'
-                  }`}
-                >
-                  Disponible: {formatKilos(maxBatchKilos)}
-                  {parsedKilos > 0 && remainingAfterSale !== null
-                    ? ` → Quedarán ${formatKilos(remainingAfterSale)}`
-                    : ''}
-                </p>
-              )}
-            </div>
-
-            {!batchId && (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Tipo de café vendido
-                </label>
-                <input
-                  type="text"
-                  value={coffeeType}
-                  onChange={(e) => setCoffeeType(e.target.value)}
-                  placeholder="Ej. Pergamino Seco"
-                  required
-                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                />
-              </div>
-            )}
-
-            {/* Kilos y precio por kilo */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Kilos vendidos
-                </label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min="0.01"
-                  max={maxBatchKilos ?? undefined}
-                  value={kilosInput}
-                  onChange={(e) => setKilosInput(e.target.value)}
-                  placeholder="Ej. 20"
-                  required
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-base font-bold text-stone-900"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Precio / kilo (COP)
-                </label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  step="any"
-                  min="0"
-                  value={unitPriceInput}
-                  onChange={(e) => setUnitPriceInput(e.target.value)}
-                  placeholder="Ej. 18000"
-                  required
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-base font-bold text-stone-900"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-3.5 py-2.5">
-              <span className="text-xs font-semibold text-emerald-900">
-                Total contado a recibir
-              </span>
-              <span className="text-lg font-extrabold text-[#1b4332]">
-                {formatCOP(previewTotal)}
-              </span>
-            </div>
-
-            {/* Comprador */}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Comprador
-              </label>
-              <input
-                type="text"
-                list="buyer-suggestions"
-                value={buyerName}
-                onChange={(e) => setBuyerName(e.target.value)}
-                placeholder="Nombre del comprador o cooperativa"
-                required
-                className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-              />
-              <datalist id="buyer-suggestions">
-                {buyerSuggestions.map((b) => (
-                  <option key={b} value={b} />
-                ))}
-              </datalist>
-            </div>
-
-            {/* Fecha de venta, fecha de pago y medio */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Fecha de pago
-                </label>
-                <input
-                  type="date"
-                  value={paymentDate}
-                  onChange={(e) => setPaymentDate(e.target.value)}
-                  required
-                  className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Medio de pago
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) =>
-                    setPaymentMethod(e.target.value as PaymentMethod)
-                  }
-                  className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="efectivo">Efectivo</option>
-                  <option value="transferencia">Transferencia</option>
-                  <option value="otro">Otro</option>
-                </select>
-              </div>
-            </div>
-
-            {isAdmin && (
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Fecha de la venta
-                </label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  required
-                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                />
-              </div>
-            )}
-
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Notas de la venta (opcional)"
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-            />
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#1b4332] px-4 py-3 text-sm font-bold text-white shadow-xs active:bg-[#143326] disabled:opacity-50"
-            >
-              <Plus className="h-4 w-4" />
-              {saving
-                ? 'Guardando...'
-                : editingItem
-                  ? 'Guardar cambios'
-                  : 'Registrar venta de contado'}
-            </button>
-          </form>
-        )}
-      </section>
-
-      {/* Filtros de fecha (solo admin) */}
-      {isAdmin && (
-        <section className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ['today', 'Hoy'],
-                ['week', '7 días'],
-                ['month', '30 días'],
-                ['all', 'Todas'],
-                ['custom', 'Elegir fecha'],
-              ] as [DateRangeFilter, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setDateFilter(key)}
-                className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-semibold transition ${
-                  dateFilter === key
-                    ? 'bg-[#1b4332] text-white'
-                    : 'bg-stone-100 text-stone-700'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {dateFilter === 'custom' && (
-            <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-stone-500" />
-              <input
-                type="date"
-                value={customDate}
-                onChange={(e) => setCustomDate(e.target.value)}
-                className="min-h-[42px] flex-1 rounded-xl border border-stone-300 px-3 py-1.5 text-sm"
-              />
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Listado de ventas */}
+      {/* Grouped sales list */}
       {loading ? (
-        <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Cargando ventas...
-        </div>
-      ) : filteredSales.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          {isAdmin
-            ? 'No hay ventas para este filtro.'
-            : 'Hoy aún no se han registrado ventas.'}
-        </div>
+        <ListSkeleton rows={4} />
+      ) : groupedSales.length === 0 ? (
+        <EmptyState
+          icon={ShoppingBag}
+          title="Sin ventas aún"
+          description={
+            isAdmin
+              ? 'No hay ventas para este filtro. Toca «Nueva venta» para registrar una.'
+              : 'Hoy aún no se han registrado ventas.'
+          }
+        />
       ) : (
-        <div className="space-y-2.5">
-          {filteredSales.map((item) => {
-            const batch = item.batch_id ? batchesMap.get(item.batch_id) : null;
+        <div className="space-y-4">
+          {groupedSales.map((group) => {
+            const groupTotal = group.items.reduce(
+              (sum, i) => sum + (Number(i.total_amount) || 0),
+              0
+            );
             return (
-              <article
-                key={item.id}
-                className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-stone-900">
-                      {item.buyer_name}
-                    </p>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      Venta: {formatDateShort(item.date)} · Pago:{' '}
-                      {formatDateShort(item.payment_date)}
-                    </p>
-                  </div>
-
-                  <div className="text-right">
-                    <p className="text-base font-extrabold text-[#1b4332]">
-                      {formatCOP(item.total_amount)}
-                    </p>
-                    <p className="text-xs font-semibold text-stone-700">
-                      {formatKilos(item.kilos)} × {formatCOP(item.unit_price)}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[#e9f5ee] px-2.5 py-0.5 text-[11px] font-semibold text-[#1b4332]">
-                    {item.coffee_type}
+              <section key={group.date}>
+                <div className="mb-2 flex items-baseline justify-between px-1">
+                  <h2 className="text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+                    {group.label}
+                  </h2>
+                  <span className="tabular-nums text-xs font-semibold text-[#7c8780]">
+                    {formatCOP(groupTotal)}
                   </span>
-                  <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-medium text-stone-700">
-                    {PAYMENT_METHOD_LABELS[item.payment_method]}
-                  </span>
-                  {batch && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
-                      <Package className="h-3 w-3" />
-                      {batch.code}
-                    </span>
-                  )}
                 </div>
 
-                {item.notes && (
-                  <p className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs text-stone-600">
-                    {item.notes}
-                  </p>
-                )}
+                <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
+                  {group.items.map((item) => {
+                    const batch = item.batch_id
+                      ? batchesMap.get(item.batch_id)
+                      : null;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setDetailItem(item)}
+                        className="flex min-h-[68px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
+                      >
+                        <AvatarInitials name={item.buyer_name} size="md" />
 
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => startEdit(item)}
-                    className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    Editar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPendingConfirm({ kind: 'delete', item })}
-                    aria-label={`Eliminar venta a ${item.buyer_name}`}
-                    className="flex min-h-[42px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-rose-700 active:bg-rose-100"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[15px] font-semibold text-[#111814]">
+                            {item.buyer_name}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                            {item.coffee_type} ·{' '}
+                            {PAYMENT_METHOD_LABELS[item.payment_method]}
+                            {batch ? ` · ${batch.code}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <p className="tabular-nums text-[15px] font-bold text-[#0f6a44]">
+                            +{formatCOP(item.total_amount)}
+                          </p>
+                          <p className="tabular-nums mt-0.5 text-xs text-[#69746d]">
+                            {formatKilos(item.kilos)}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              </article>
+              </section>
             );
           })}
         </div>
       )}
 
+      <Fab label="Nueva venta" onClick={openCreateSheet} />
+
+      {/* Detail Bottom Sheet */}
+      <BottomSheet
+        open={detailItem !== null}
+        onClose={() => setDetailItem(null)}
+        title={detailItem?.buyer_name ?? 'Venta'}
+        subtitle={detailItem ? formatDateShort(detailItem.date) : ''}
+        footer={
+          detailItem && (
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => startEdit(detailItem)}
+                className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
+              >
+                <Edit3 className="h-4 w-4" />
+                Editar
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setPendingConfirm({ kind: 'delete', item: detailItem })
+                }
+                aria-label="Eliminar venta"
+                className="flex min-h-[50px] w-[54px] items-center justify-center rounded-[14px] bg-rose-50 text-[#be123c] active:bg-rose-100"
+              >
+                <Trash2 className="h-4.5 w-4.5" />
+              </button>
+            </div>
+          )
+        }
+      >
+        {detailItem && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-[#f1f6f3] p-4 text-center">
+              <p className="tabular-nums text-[34px] font-extrabold leading-none tracking-[-0.03em] text-[#0f6a44]">
+                +{formatCOP(detailItem.total_amount)}
+              </p>
+              <p className="tabular-nums mt-1.5 text-sm font-medium text-[#4f5a53]">
+                {formatKilos(detailItem.kilos)} ×{' '}
+                {formatCOP(detailItem.unit_price)}/kg
+              </p>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9] text-sm">
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Tipo de café</span>
+                <span className="font-semibold text-[#111814]">
+                  {detailItem.coffee_type}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Medio de pago</span>
+                <span className="font-semibold text-[#111814]">
+                  {PAYMENT_METHOD_LABELS[detailItem.payment_method]}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Fecha de pago</span>
+                <span className="tabular-nums font-semibold text-[#111814]">
+                  {formatDateShort(detailItem.payment_date)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Tanda descontada</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-[#111814]">
+                  {detailBatch ? (
+                    <>
+                      <Package className="h-3.5 w-3.5 text-[#5a655e]" />
+                      {detailBatch.code}
+                    </>
+                  ) : (
+                    'Manual'
+                  )}
+                </span>
+              </div>
+              {detailItem.notes && (
+                <div className="px-4 py-3">
+                  <p className="text-xs text-[#5a655e]">Notas</p>
+                  <p className="mt-1 text-sm text-[#111814]">
+                    {detailItem.notes}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Create / Edit Bottom Sheet */}
+      <BottomSheet
+        open={formOpen}
+        onClose={closeFormSheet}
+        title={editingItem ? 'Editar venta' : 'Nueva venta'}
+        fullHeight
+        footer={
+          <button
+            type="submit"
+            form="sale-form"
+            disabled={saving}
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
+          >
+            {saving
+              ? 'Guardando...'
+              : editingItem
+                ? 'Guardar cambios'
+                : 'Registrar venta'}
+          </button>
+        }
+      >
+        <form id="sale-form" onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Kilos and price prominent */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label">Kilos vendidos</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0.01"
+                max={maxBatchKilos ?? undefined}
+                value={kilosInput}
+                onChange={(e) => setKilosInput(e.target.value)}
+                placeholder="0.0"
+                required
+                className="field-base tabular-nums text-xl font-bold"
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Precio / kilo (COP)</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                step="any"
+                min="0"
+                value={unitPriceInput}
+                onChange={(e) => setUnitPriceInput(e.target.value)}
+                placeholder="18000"
+                required
+                className="field-base tabular-nums text-xl font-bold"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-2xl bg-[#f1f6f3] px-4 py-3">
+            <span className="text-xs font-semibold text-[#173c2d]">
+              Total a recibir
+            </span>
+            <span className="tabular-nums text-xl font-extrabold text-[#0f6a44]">
+              {formatCOP(previewTotal)}
+            </span>
+          </div>
+
+          {/* Tanda */}
+          <div>
+            <label className="field-label">Tanda a descontar</label>
+            <select
+              value={batchId}
+              onChange={(e) => handleBatchSelect(e.target.value)}
+              className="field-base text-sm"
+            >
+              {selectableBatches.map((b) => {
+                const effAvail =
+                  editingItem && editingItem.batch_id === b.id
+                    ? Number(b.available_kilos) + Number(editingItem.kilos)
+                    : Number(b.available_kilos);
+                return (
+                  <option key={b.id} value={b.id}>
+                    {b.code} · {b.coffee_type} ({formatKilos(effAvail)} disp.)
+                  </option>
+                );
+              })}
+              <option value="">Sin descontar de tanda (manual)</option>
+            </select>
+
+            {selectedBatch && maxBatchKilos !== null && (
+              <p
+                className={`tabular-nums mt-1.5 text-xs font-medium ${
+                  remainingAfterSale !== null && remainingAfterSale < 0
+                    ? 'text-[#be123c]'
+                    : 'text-[#5a655e]'
+                }`}
+              >
+                Disponible: {formatKilos(maxBatchKilos)}
+                {parsedKilos > 0 && remainingAfterSale !== null
+                  ? ` → Quedarán ${formatKilos(remainingAfterSale)}`
+                  : ''}
+              </p>
+            )}
+          </div>
+
+          {!batchId && (
+            <div>
+              <label className="field-label">Tipo de café</label>
+              <input
+                type="text"
+                value={coffeeType}
+                onChange={(e) => setCoffeeType(e.target.value)}
+                placeholder="Ej. Pergamino Seco"
+                required
+                className="field-base text-sm"
+              />
+            </div>
+          )}
+
+          {/* Buyer */}
+          <div>
+            <label className="field-label">Comprador</label>
+            <input
+              type="text"
+              list="buyer-suggestions"
+              value={buyerName}
+              onChange={(e) => setBuyerName(e.target.value)}
+              placeholder="Nombre del comprador o cooperativa"
+              required
+              className="field-base text-sm"
+            />
+            <datalist id="buyer-suggestions">
+              {buyerSuggestions.map((b) => (
+                <option key={b} value={b} />
+              ))}
+            </datalist>
+          </div>
+
+          {/* Payment method */}
+          <div>
+            <label className="field-label">Medio de pago</label>
+            <SegmentedControl
+              size="sm"
+              options={[
+                { value: 'efectivo', label: 'Efectivo' },
+                { value: 'transferencia', label: 'Transferencia' },
+                { value: 'otro', label: 'Otro' },
+              ]}
+              value={paymentMethod}
+              onChange={(val) => setPaymentMethod(val as PaymentMethod)}
+            />
+          </div>
+
+          <div
+            className={`grid gap-3 ${isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}
+          >
+            <div>
+              <label className="field-label">Fecha de pago</label>
+              <input
+                type="date"
+                value={paymentDate}
+                onChange={(e) => setPaymentDate(e.target.value)}
+                required
+                className="field-base text-sm"
+              />
+            </div>
+
+            {isAdmin && (
+              <div>
+                <label className="field-label">Fecha de venta</label>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  required
+                  className="field-base text-sm"
+                />
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="field-label">Notas (opcional)</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Detalle adicional"
+              className="field-base text-sm"
+            />
+          </div>
+        </form>
+      </BottomSheet>
+
+      <Toast
+        message={feedback ?? (!formOpen ? error : null)}
+        tone={feedback ? 'success' : 'error'}
+        onDismiss={() => {
+          setFeedback(null);
+          if (!formOpen) setError(null);
+        }}
+      />
+
       <ConfirmDialog
         open={pendingConfirm !== null}
         title={confirmCopy.title}
         message={confirmCopy.message}
-        confirmLabel={confirmCopy.danger ? 'Sí, eliminar' : 'Guardar cambios'}
+        confirmLabel={confirmCopy.danger ? 'Eliminar' : 'Guardar'}
         danger={confirmCopy.danger}
         loading={saving}
         onConfirm={() => void executeConfirm()}

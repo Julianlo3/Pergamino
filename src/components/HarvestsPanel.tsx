@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   AlertCircle,
   Calendar,
-  CheckCircle2,
+  ChevronRight,
   Edit3,
   Package,
-  Plus,
   RefreshCw,
   Scale,
+  SlidersHorizontal,
   Trash2,
   UserPlus,
 } from 'lucide-react';
@@ -29,6 +29,13 @@ import type {
   Worker,
 } from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AvatarInitials } from './ui/AvatarInitials';
+import { BottomSheet } from './ui/BottomSheet';
+import { groupByDate } from './ui/dateLabel';
+import { Fab } from './ui/Fab';
+import { FilterChips } from './ui/FilterChips';
+import { EmptyState, ListSkeleton } from './ui/ListStates';
+import { Toast } from './ui/Toast';
 
 type DateRangeFilter = 'today' | 'week' | 'all' | 'custom';
 type PaidFilter = 'all' | 'unpaid' | 'paid';
@@ -71,10 +78,14 @@ export function HarvestsPanel() {
   const [customDate, setCustomDate] = useState(getBogotaToday());
   const [workerFilter, setWorkerFilter] = useState('');
   const [paidFilter, setPaidFilter] = useState<PaidFilter>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
-  // Formulario principal (crear o editar)
+  // Sheets de formulario y detalle
   const [editingItem, setEditingItem] = useState<Harvest | null>(null);
-  const [formOpen, setFormOpen] = useState(true);
+  const [formOpen, setFormOpen] = useState(false);
+  const [detailItem, setDetailItem] = useState<Harvest | null>(null);
+  const [showCustomType, setShowCustomType] = useState(false);
+
   const [date, setDate] = useState(getBogotaToday());
   const [workerId, setWorkerId] = useState('');
   const [kilosInput, setKilosInput] = useState('');
@@ -196,31 +207,48 @@ export function HarvestsPanel() {
     setLotId('');
     setBatchId('');
     setNotes('');
+    setShowQuickWorker(false);
+    setShowCustomType(false);
   }, [typeSuggestions]);
 
-  const startEdit = (item: Harvest) => {
-    setEditingItem(item);
+  const openCreateSheet = () => {
+    resetForm();
+    setError(null);
     setFormOpen(true);
+  };
+
+  const closeFormSheet = () => {
+    setFormOpen(false);
+    setError(null);
+    resetForm();
+  };
+
+  const startEdit = (item: Harvest) => {
+    setDetailItem(null);
+    setEditingItem(item);
     setDate(item.date);
     setWorkerId(item.worker_id);
     setKilosInput(String(item.kilos));
     if (canManageMoney && item.rate_per_kilo !== undefined) {
       setRateInput(String(item.rate_per_kilo));
     }
-    setCoffeeType(item.coffee_type || 'Cereza');
+    const nextType = item.coffee_type || 'Cereza';
+    setCoffeeType(nextType);
+    setShowCustomType(!typeSuggestions.slice(0, 4).includes(nextType));
     setLotId(item.lot_id ?? '');
     setBatchId(item.batch_id ?? '');
     setNotes(item.notes ?? '');
+    setShowQuickWorker(false);
     setError(null);
     setFeedback(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setFormOpen(true);
   };
 
   const handleQuickCreateWorker = async () => {
     if (!supabase || !canManageMoney) return;
     const cleanName = quickWorkerName.trim();
     if (!cleanName) {
-      setError('Escribe el nombre del recolector.');
+      setError('Escribe el nombre del ayudante.');
       return;
     }
 
@@ -240,7 +268,7 @@ export function HarvestsPanel() {
     setCreatingWorker(false);
 
     if (insertErr) {
-      setError(`No se pudo crear el recolector: ${insertErr.message}`);
+      setError(`No se pudo crear el ayudante: ${insertErr.message}`);
       return;
     }
 
@@ -252,7 +280,7 @@ export function HarvestsPanel() {
     setQuickWorkerName('');
     setQuickWorkerPhone('');
     setShowQuickWorker(false);
-    setFeedback(`Recolector "${created.name}" agregado.`);
+    setFeedback(`"${created.name}" agregado.`);
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -262,7 +290,7 @@ export function HarvestsPanel() {
     setFeedback(null);
 
     if (!workerId) {
-      setError('Selecciona un recolector.');
+      setError('Selecciona un ayudante.');
       return;
     }
 
@@ -274,7 +302,7 @@ export function HarvestsPanel() {
 
     const cleanType = coffeeType.trim();
     if (!cleanType) {
-      setError('Escribe o selecciona el tipo/estado del café.');
+      setError('Escribe o selecciona el tipo de café.');
       return;
     }
 
@@ -299,7 +327,7 @@ export function HarvestsPanel() {
       notes: notes.trim() || null,
     };
 
-    const workerName = workersMap.get(workerId)?.name ?? 'Recolector';
+    const workerName = workersMap.get(workerId)?.name ?? 'Ayudante';
 
     if (editingItem) {
       setPendingConfirm({
@@ -311,7 +339,6 @@ export function HarvestsPanel() {
       return;
     }
 
-    // Creación directa (< 30s en finca)
     setSaving(true);
     const { error: insertErr } = await supabase.from('harvests').insert({
       date: payload.date,
@@ -335,10 +362,10 @@ export function HarvestsPanel() {
       localStorage.setItem(LAST_RATE_STORAGE_KEY, String(parsedRate));
     }
 
-    setKilosInput('');
-    setNotes('');
+    setFormOpen(false);
+    resetForm();
     setFeedback(
-      `Recolección guardada: ${formatKilos(parsedKilos)} de ${cleanType} (${workerName}).`
+      `Guardado: ${formatKilos(parsedKilos)} de ${cleanType} · ${workerName}`
     );
     await fetchData();
   };
@@ -382,8 +409,9 @@ export function HarvestsPanel() {
             String(payload.rate_per_kilo)
           );
         }
+        setFormOpen(false);
         resetForm();
-        setFeedback('Recolección actualizada correctamente.');
+        setFeedback('Recolección actualizada.');
       }
     } else if (pendingConfirm.kind === 'delete') {
       const { error: deleteErr } = await supabase
@@ -395,8 +423,10 @@ export function HarvestsPanel() {
         setError(`No se pudo eliminar: ${deleteErr.message}`);
       } else {
         if (editingItem?.id === pendingConfirm.item.id) {
+          setFormOpen(false);
           resetForm();
         }
+        setDetailItem(null);
         setFeedback('Recolección eliminada.');
       }
     }
@@ -433,6 +463,11 @@ export function HarvestsPanel() {
     paidFilter,
   ]);
 
+  const groupedHarvests = useMemo(
+    () => groupByDate(filteredHarvests),
+    [filteredHarvests]
+  );
+
   const summary = useMemo(() => {
     let totalKilos = 0;
     let totalAmount = 0;
@@ -453,580 +488,698 @@ export function HarvestsPanel() {
     };
   }, [filteredHarvests, canManageMoney]);
 
+  const hasExtraFilters =
+    Boolean(workerFilter) || (canManageMoney && paidFilter !== 'all');
+
   const previewKilos = parsePositiveNumber(kilosInput) ?? 0;
   const previewRate = parsePositiveNumber(rateInput) ?? 0;
   const previewTotal = Math.round(previewKilos * previewRate);
 
   const isEditingPaid = Boolean(editingItem?.paid);
 
+  const periodCaption =
+    dateFilter === 'today'
+      ? 'Hoy'
+      : dateFilter === 'week'
+        ? 'Últimos 7 días'
+        : dateFilter === 'custom'
+          ? formatDateShort(customDate)
+          : 'Todas las fechas';
+
   const confirmCopy = (() => {
     if (!pendingConfirm) return { title: '', message: '', danger: false };
     if (pendingConfirm.kind === 'update') {
       return {
-        title: 'Confirmar edición',
-        message: `¿Guardar los cambios de ${pendingConfirm.workerName} (${formatKilos(pendingConfirm.payload.kilos)} de ${pendingConfirm.payload.coffee_type})?`,
+        title: 'Guardar cambios',
+        message: `¿Confirmas los cambios de ${pendingConfirm.workerName} (${formatKilos(pendingConfirm.payload.kilos)} de ${pendingConfirm.payload.coffee_type})?`,
         danger: false,
       };
     }
     return {
       title: 'Eliminar recolección',
-      message: `¿Eliminar el registro de ${pendingConfirm.workerName} (${formatKilos(pendingConfirm.item.kilos)} del ${formatDateShort(pendingConfirm.item.date)})?`,
+      message: `¿Eliminar la entrega de ${pendingConfirm.workerName} (${formatKilos(pendingConfirm.item.kilos)} del ${formatDateShort(pendingConfirm.item.date)})?`,
       danger: true,
     };
   })();
 
+  const detailWorkerName = detailItem
+    ? (workersMap.get(detailItem.worker_id)?.name ?? 'Ayudante')
+    : '';
+  const detailLotName = detailItem?.lot_id
+    ? lotsMap.get(detailItem.lot_id)?.name
+    : null;
+  const detailBatch = detailItem?.batch_id
+    ? batchesMap.get(detailItem.batch_id)
+    : null;
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-stone-900">
-            Recolección diaria
-          </h1>
-          <p className="text-xs text-stone-600">
-            {canManageMoney
-              ? 'Registra kilos recogidos y tarifa por recolector.'
-              : 'Registra los kilos recogidos del día.'}
-          </p>
+      {/* Summary card — Wise-style clean data-first hierarchy */}
+      <section className="rounded-[22px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+        <div className="grid grid-cols-2 divide-x divide-[#edf0ec]">
+          <div className="pr-3">
+            <p className="text-xs font-medium text-[#5a655e]">
+              Kilos · {periodCaption}
+            </p>
+            <p className="tabular-nums mt-1 text-[26px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+              {formatKilos(summary.totalKilos)}
+            </p>
+            <p className="mt-1.5 text-xs text-[#7c8780]">
+              {summary.count} {summary.count === 1 ? 'entrega' : 'entregas'}
+            </p>
+          </div>
+
+          <div className="pl-4">
+            {canManageMoney ? (
+              <>
+                <p className="text-xs font-medium text-[#5a655e]">Por pagar</p>
+                <p
+                  className={`tabular-nums mt-1 text-[22px] font-extrabold leading-none tracking-[-0.03em] ${
+                    summary.unpaidAmount > 0
+                      ? 'text-[#b45309]'
+                      : 'text-[#0f6a44]'
+                  }`}
+                >
+                  {formatCOP(summary.unpaidAmount)}
+                </p>
+                <p className="tabular-nums mt-1.5 text-xs text-[#7c8780]">
+                  Total {formatCOP(summary.totalAmount)}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-medium text-[#5a655e]">
+                  Tus registros
+                </p>
+                <p className="tabular-nums mt-1 text-[26px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+                  {summary.count}
+                </p>
+                <p className="mt-1.5 text-xs text-[#7c8780]">
+                  Solo tus entregas
+                </p>
+              </>
+            )}
+          </div>
         </div>
+      </section>
+
+      {/* Filter bar */}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <FilterChips
+            options={[
+              { value: 'today', label: 'Hoy' },
+              { value: 'week', label: '7 días' },
+              { value: 'all', label: 'Todas' },
+              { value: 'custom', label: 'Fecha' },
+            ]}
+            value={dateFilter}
+            onChange={setDateFilter}
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setFiltersOpen(true)}
+          aria-label="Más filtros"
+          className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+            hasExtraFilters
+              ? 'bg-[#173c2d] text-white'
+              : 'bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0]'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          {hasExtraFilters && (
+            <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-[#f4f5f3]" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => void fetchData()}
           disabled={loading}
-          className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 active:bg-stone-100"
+          aria-label="Actualizar"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Actualizar
         </button>
       </div>
 
-      {/* Resumen */}
-      <div
-        className={`grid gap-2.5 ${canManageMoney ? 'grid-cols-2' : 'grid-cols-2'}`}
-      >
-        <div className="rounded-2xl border border-emerald-900/10 bg-[#1b4332] p-3.5 text-white shadow-xs">
-          <p className="text-[11px] font-medium text-[#b7e4c7]">
-            Kilos ({dateFilter === 'today' ? 'hoy' : 'filtro'})
-          </p>
-          <p className="mt-1 text-xl font-extrabold">
-            {formatKilos(summary.totalKilos)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-[#d8f3dc]">
-            {summary.count} {summary.count === 1 ? 'entrega' : 'entregas'}
-          </p>
-        </div>
-
-        {canManageMoney ? (
-          <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-stone-500">
-              Por pagar (filtro)
-            </p>
-            <p className="mt-1 text-xl font-extrabold text-amber-700">
-              {formatCOP(summary.unpaidAmount)}
-            </p>
-            <p className="mt-0.5 text-[11px] text-stone-500">
-              Total: {formatCOP(summary.totalAmount)}
-            </p>
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-            <p className="text-[11px] font-medium text-stone-500">
-              Tus entregas
-            </p>
-            <p className="mt-1 text-xl font-extrabold text-stone-900">
-              {summary.count}
-            </p>
-            <p className="mt-0.5 text-[11px] text-stone-500">
-              Solo tus registros
-            </p>
-          </div>
-        )}
-      </div>
-
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+      {dateFilter === 'custom' && (
+        <div className="flex items-center gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">
+          <Calendar className="h-4 w-4 shrink-0 text-[#5a655e]" />
+          <input
+            type="date"
+            value={customDate}
+            onChange={(e) => setCustomDate(e.target.value)}
+            className="min-h-[36px] flex-1 bg-transparent text-sm font-medium text-[#111814] outline-none"
+          />
         </div>
       )}
 
-      {feedback && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
-      {/* Formulario de registro / edición */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => setFormOpen((v) => !v)}
-            className="flex items-center gap-2 text-left text-sm font-bold text-stone-900"
-          >
-            <Scale className="h-4 w-4 text-[#1b4332]" />
-            {editingItem ? 'Editar recolección' : 'Nueva recolección'}
-          </button>
-          {editingItem ? (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-700"
-            >
-              Cancelar edición
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setFormOpen((v) => !v)}
-              className="text-xs font-semibold text-[#1b4332]"
-            >
-              {formOpen ? 'Ocultar' : 'Mostrar'}
-            </button>
-          )}
-        </div>
-
-        {formOpen && (
-          <form onSubmit={handleSubmit} className="mt-3 space-y-3">
-            {isEditingPaid && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">
-                Esta entrega ya fue pagada. Solo puedes editar fecha, lote,
-                tanda o notas. Para corregir kilos o tarifa, anula primero el
-                pago en <strong>Ayudante / Recolector</strong>.
-              </div>
-            )}
-
-            {/* Recolector */}
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-stone-700">
-                  Recolector
-                </label>
-                {canManageMoney && !isEditingPaid && (
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickWorker((v) => !v)}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#1b4332]"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    {showQuickWorker ? 'Cerrar' : 'Nuevo recolector'}
-                  </button>
-                )}
-              </div>
-
-              {showQuickWorker && canManageMoney && (
-                <div className="mb-2 space-y-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5">
-                  <input
-                    type="text"
-                    value={quickWorkerName}
-                    onChange={(e) => setQuickWorkerName(e.target.value)}
-                    placeholder="Nombre del recolector"
-                    className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm"
-                  />
-                  <div className="flex gap-2">
-                    <input
-                      type="tel"
-                      value={quickWorkerPhone}
-                      onChange={(e) => setQuickWorkerPhone(e.target.value)}
-                      placeholder="Teléfono (opcional)"
-                      className="min-h-[42px] flex-1 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-sm"
-                    />
-                    <button
-                      type="button"
-                      disabled={creatingWorker}
-                      onClick={() => void handleQuickCreateWorker()}
-                      className="min-h-[42px] rounded-lg bg-[#1b4332] px-3 text-xs font-semibold text-white disabled:opacity-50"
-                    >
-                      {creatingWorker ? '...' : 'Crear'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <select
-                value={workerId}
-                disabled={isEditingPaid}
-                onChange={(e) => setWorkerId(e.target.value)}
-                required
-                className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm disabled:bg-stone-100"
-              >
-                <option value="">Selecciona un recolector...</option>
-                {activeWorkers.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-                {editingItem &&
-                  !activeWorkers.some((w) => w.id === editingItem.worker_id) &&
-                  workersMap.get(editingItem.worker_id) && (
-                    <option value={editingItem.worker_id}>
-                      {workersMap.get(editingItem.worker_id)?.name} (inactivo)
-                    </option>
-                  )}
-              </select>
-
-              {activeWorkers.length === 0 && (
-                <p className="mt-1 text-xs text-amber-700">
-                  {canManageMoney
-                    ? 'Aún no hay recolectores. Usa "Nuevo recolector" arriba para agregar el primero.'
-                    : 'Pide al dueño o encargado que agregue los recolectores primero.'}
-                </p>
-              )}
-            </div>
-
-            {/* Fecha y Kilos */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Fecha
-                </label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  required
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Kilos (kg)
-                </label>
-                <input
-                  type="number"
-                  inputMode="decimal"
-                  step="0.01"
-                  min="0.01"
-                  disabled={isEditingPaid}
-                  value={kilosInput}
-                  onChange={(e) => setKilosInput(e.target.value)}
-                  placeholder="Ej. 42.5"
-                  required
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-base font-bold text-stone-900 disabled:bg-stone-100"
-                />
-              </div>
-            </div>
-
-            {/* Tarifa por kilo (solo admin/encargado) */}
-            {canManageMoney && (
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
-                <div className="grid grid-cols-2 items-end gap-2.5">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-stone-700">
-                      Tarifa por kilo (COP)
-                    </label>
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      step="any"
-                      min="0"
-                      disabled={isEditingPaid}
-                      value={rateInput}
-                      onChange={(e) => setRateInput(e.target.value)}
-                      placeholder="Ej. 910"
-                      required
-                      className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold disabled:bg-stone-100"
-                    />
-                  </div>
-                  <div className="pb-1 text-right">
-                    <p className="text-[11px] font-medium text-stone-500">
-                      Total a pagar
-                    </p>
-                    <p className="text-lg font-extrabold text-[#1b4332]">
-                      {formatCOP(previewTotal)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Tipo/estado de café */}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Tipo / estado del café
-              </label>
-              <div className="mb-1.5 flex flex-wrap gap-1.5">
-                {typeSuggestions.slice(0, 4).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setCoffeeType(t)}
-                    className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
-                      coffeeType === t
-                        ? 'bg-[#1b4332] text-white'
-                        : 'bg-stone-100 text-stone-700 active:bg-stone-200'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="text"
-                value={coffeeType}
-                onChange={(e) => setCoffeeType(e.target.value)}
-                placeholder="Ej. Cereza (configurable)"
-                required
-                className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-              />
-            </div>
-
-            {/* Lote y Tanda (opcionales) */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Lote (opcional)
-                </label>
-                <select
-                  value={lotId}
-                  onChange={(e) => setLotId(e.target.value)}
-                  className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Sin lote</option>
-                  {activeLots.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Tanda (opcional)
-                </label>
-                <select
-                  value={batchId}
-                  onChange={(e) => setBatchId(e.target.value)}
-                  className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Sin asignar a tanda</option>
-                  {batches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.code} · {b.coffee_type} ({formatKilos(b.available_kilos)})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Notas (opcional)
-              </label>
-              <input
-                type="text"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Observaciones del día"
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#1b4332] px-4 py-3 text-sm font-bold text-white shadow-xs active:bg-[#143326] disabled:opacity-50"
-            >
-              <Plus className="h-4 w-4" />
-              {saving
-                ? 'Guardando...'
-                : editingItem
-                  ? 'Guardar cambios'
-                  : 'Registrar recolección'}
-            </button>
-          </form>
-        )}
-      </section>
-
-      {/* Filtros de listado */}
-      <section className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ['today', 'Hoy'],
-              ['week', '7 días'],
-              ['all', 'Todas'],
-              ['custom', 'Elegir fecha'],
-            ] as [DateRangeFilter, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setDateFilter(key)}
-              className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                dateFilter === key
-                  ? 'bg-[#1b4332] text-white'
-                  : 'bg-stone-100 text-stone-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {dateFilter === 'custom' && (
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-stone-500" />
-            <input
-              type="date"
-              value={customDate}
-              onChange={(e) => setCustomDate(e.target.value)}
-              className="min-h-[42px] flex-1 rounded-xl border border-stone-300 px-3 py-1.5 text-sm"
-            />
-          </div>
-        )}
-
-        <div
-          className={`grid gap-2 ${canManageMoney ? 'grid-cols-2' : 'grid-cols-1'}`}
-        >
-          <select
-            value={workerFilter}
-            onChange={(e) => setWorkerFilter(e.target.value)}
-            className="min-h-[42px] rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-          >
-            <option value="">Todos los recolectores</option>
-            {workers.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-
-          {canManageMoney && (
-            <select
-              value={paidFilter}
-              onChange={(e) => setPaidFilter(e.target.value as PaidFilter)}
-              className="min-h-[42px] rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-            >
-              <option value="all">Estado: Todas</option>
-              <option value="unpaid">Solo pendientes</option>
-              <option value="paid">Solo pagadas</option>
-            </select>
-          )}
-        </div>
-      </section>
-
-      {/* Listado de recolecciones */}
+      {/* Grouped list */}
       {loading ? (
-        <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Cargando recolecciones...
-        </div>
-      ) : filteredHarvests.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          No hay recolecciones para los filtros seleccionados.
-        </div>
+        <ListSkeleton rows={4} />
+      ) : groupedHarvests.length === 0 ? (
+        <EmptyState
+          icon={Scale}
+          title="Sin entregas todavía"
+          description="No hay recolecciones para este filtro. Toca «Registrar» para anotar una."
+        />
       ) : (
-        <div className="space-y-2.5">
-          {filteredHarvests.map((item) => {
-            const workerName =
-              workersMap.get(item.worker_id)?.name ?? 'Recolector';
-            const lotName = item.lot_id ? lotsMap.get(item.lot_id)?.name : null;
-            const batch = item.batch_id ? batchesMap.get(item.batch_id) : null;
-            const isPaid = Boolean(item.paid);
-
+        <div className="space-y-4">
+          {groupedHarvests.map((group) => {
+            const groupKilos = group.items.reduce(
+              (sum, i) => sum + (Number(i.kilos) || 0),
+              0
+            );
             return (
-              <article
-                key={item.id}
-                className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-stone-900">
-                      {workerName}
-                    </p>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      {formatDateShort(item.date)} · {item.coffee_type}
-                      {lotName ? ` · ${lotName}` : ''}
-                    </p>
-                  </div>
-
-                  <div className="text-right">
-                    <p className="text-base font-extrabold text-[#1b4332]">
-                      {formatKilos(item.kilos)}
-                    </p>
-                    {canManageMoney && (
-                      <p className="text-xs font-semibold text-stone-700">
-                        {formatCOP(item.total_to_pay)}
-                      </p>
-                    )}
-                  </div>
+              <section key={group.date}>
+                <div className="mb-2 flex items-baseline justify-between px-1">
+                  <h2 className="text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+                    {group.label}
+                  </h2>
+                  <span className="tabular-nums text-xs font-semibold text-[#7c8780]">
+                    {formatKilos(groupKilos)}
+                  </span>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  {batch ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
-                      <Package className="h-3 w-3" />
-                      {batch.code}
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                      Sin tanda
-                    </span>
-                  )}
+                <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
+                  {group.items.map((item) => {
+                    const workerName =
+                      workersMap.get(item.worker_id)?.name ?? 'Ayudante';
+                    const lotName = item.lot_id
+                      ? lotsMap.get(item.lot_id)?.name
+                      : null;
+                    const batch = item.batch_id
+                      ? batchesMap.get(item.batch_id)
+                      : null;
+                    const isPaid = Boolean(item.paid);
 
-                  {canManageMoney && (
-                    <>
-                      <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] text-stone-600">
-                        Tarifa: {formatCOP(item.rate_per_kilo)}/kg
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                          isPaid
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setDetailItem(item)}
+                        className="flex min-h-[68px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
                       >
-                        {isPaid ? 'Pagado' : 'Pendiente'}
-                      </span>
-                    </>
-                  )}
-                </div>
+                        <AvatarInitials name={workerName} size="md" />
 
-                {item.notes && (
-                  <p className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs text-stone-600">
-                    {item.notes}
-                  </p>
-                )}
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[15px] font-semibold text-[#111814]">
+                            {workerName}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                            {item.coffee_type}
+                            {lotName ? ` · ${lotName}` : ''}
+                            {batch ? ` · ${batch.code}` : ''}
+                          </p>
+                        </div>
 
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => startEdit(item)}
-                    className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    Editar
-                  </button>
-                  {!isPaid && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPendingConfirm({
-                          kind: 'delete',
-                          item,
-                          workerName,
-                        })
-                      }
-                      aria-label={`Eliminar entrega de ${workerName}`}
-                      className="flex min-h-[42px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-rose-700 active:bg-rose-100"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
+                        <div className="shrink-0 text-right">
+                          <p className="tabular-nums text-[15px] font-bold text-[#111814]">
+                            {formatKilos(item.kilos)}
+                          </p>
+                          {canManageMoney ? (
+                            <p
+                              className={`tabular-nums mt-0.5 text-xs font-semibold ${
+                                isPaid ? 'text-[#0f6a44]' : 'text-[#b45309]'
+                              }`}
+                            >
+                              {formatCOP(item.total_to_pay)} ·{' '}
+                              {isPaid ? 'Pagado' : 'Pend.'}
+                            </p>
+                          ) : (
+                            <ChevronRight className="ml-auto mt-0.5 h-3.5 w-3.5 text-[#b5bdb7]" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              </article>
+              </section>
             );
           })}
         </div>
       )}
 
+      <Fab label="Registrar" onClick={openCreateSheet} />
+
+      {/* Filters Bottom Sheet */}
+      <BottomSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title="Filtros"
+        footer={
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setWorkerFilter('');
+                setPaidFilter('all');
+              }}
+              className="min-h-[48px] rounded-[14px] bg-[#eceee9] text-sm font-semibold text-[#111814]"
+            >
+              Limpiar
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen(false)}
+              className="min-h-[48px] rounded-[14px] bg-[#173c2d] text-sm font-semibold text-white"
+            >
+              Aplicar
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="field-label">Ayudante / recolector</label>
+            <select
+              value={workerFilter}
+              onChange={(e) => setWorkerFilter(e.target.value)}
+              className="field-base"
+            >
+              <option value="">Todos</option>
+              {workers.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {canManageMoney && (
+            <div>
+              <label className="field-label">Estado de pago</label>
+              <select
+                value={paidFilter}
+                onChange={(e) => setPaidFilter(e.target.value as PaidFilter)}
+                className="field-base"
+              >
+                <option value="all">Todas</option>
+                <option value="unpaid">Solo pendientes</option>
+                <option value="paid">Solo pagadas</option>
+              </select>
+            </div>
+          )}
+        </div>
+      </BottomSheet>
+
+      {/* Row Detail Bottom Sheet */}
+      <BottomSheet
+        open={detailItem !== null}
+        onClose={() => setDetailItem(null)}
+        title={detailWorkerName}
+        subtitle={detailItem ? formatDateShort(detailItem.date) : ''}
+        footer={
+          detailItem && (
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => startEdit(detailItem)}
+                className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
+              >
+                <Edit3 className="h-4 w-4" />
+                Editar
+              </button>
+              {!detailItem.paid && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingConfirm({
+                      kind: 'delete',
+                      item: detailItem,
+                      workerName: detailWorkerName,
+                    })
+                  }
+                  aria-label="Eliminar entrega"
+                  className="flex min-h-[50px] w-[54px] items-center justify-center rounded-[14px] bg-rose-50 text-[#be123c] active:bg-rose-100"
+                >
+                  <Trash2 className="h-4.5 w-4.5" />
+                </button>
+              )}
+            </div>
+          )
+        }
+      >
+        {detailItem && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-[#f4f5f3] p-4 text-center">
+              <p className="tabular-nums text-[34px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+                {formatKilos(detailItem.kilos)}
+              </p>
+              {canManageMoney && (
+                <div className="mt-2 flex items-center justify-center gap-2">
+                  <span className="tabular-nums text-base font-bold text-[#173c2d]">
+                    {formatCOP(detailItem.total_to_pay)}
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      detailItem.paid
+                        ? 'bg-[#e1f3ea] text-[#0f6a44]'
+                        : 'bg-amber-100 text-[#92400e]'
+                    }`}
+                  >
+                    {detailItem.paid ? 'Pagado' : 'Pendiente'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9] text-sm">
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Tipo de café</span>
+                <span className="font-semibold text-[#111814]">
+                  {detailItem.coffee_type}
+                </span>
+              </div>
+              {canManageMoney && (
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-[#5a655e]">Tarifa por kilo</span>
+                  <span className="tabular-nums font-semibold text-[#111814]">
+                    {formatCOP(detailItem.rate_per_kilo)}/kg
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Lote</span>
+                <span className="font-semibold text-[#111814]">
+                  {detailLotName || 'Sin lote'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Tanda</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-[#111814]">
+                  {detailBatch ? (
+                    <>
+                      <Package className="h-3.5 w-3.5 text-[#5a655e]" />
+                      {detailBatch.code}
+                    </>
+                  ) : (
+                    'Sin tanda'
+                  )}
+                </span>
+              </div>
+              {detailItem.notes && (
+                <div className="px-4 py-3">
+                  <p className="text-xs text-[#5a655e]">Notas</p>
+                  <p className="mt-1 text-sm text-[#111814]">
+                    {detailItem.notes}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Create / Edit Bottom Sheet */}
+      <BottomSheet
+        open={formOpen}
+        onClose={closeFormSheet}
+        title={editingItem ? 'Editar entrega' : 'Nueva recolección'}
+        fullHeight
+        footer={
+          <button
+            type="submit"
+            form="harvest-form"
+            disabled={saving}
+            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
+          >
+            {saving
+              ? 'Guardando...'
+              : editingItem
+                ? 'Guardar cambios'
+                : 'Guardar recolección'}
+          </button>
+        }
+      >
+        <form id="harvest-form" onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {isEditingPaid && (
+            <div className="rounded-2xl bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+              Esta entrega ya fue pagada. Solo puedes editar fecha, lote, tanda
+              o notas. Para cambiar kilos o tarifa, anula primero el pago en{' '}
+              <strong>Ayudantes</strong>.
+            </div>
+          )}
+
+          {/* Kilos prominent hero input */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label">Kilos (kg)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0.01"
+                disabled={isEditingPaid}
+                value={kilosInput}
+                onChange={(e) => setKilosInput(e.target.value)}
+                placeholder="0.0"
+                required
+                className="field-base tabular-nums text-xl font-bold"
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Fecha</label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+                className="field-base text-sm"
+              />
+            </div>
+          </div>
+
+          {/* Ayudante */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-semibold text-[#4f5a53]">
+                Ayudante
+              </label>
+              {canManageMoney && !isEditingPaid && (
+                <button
+                  type="button"
+                  onClick={() => setShowQuickWorker((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#173c2d]"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  {showQuickWorker ? 'Cerrar' : 'Agregar nuevo'}
+                </button>
+              )}
+            </div>
+
+            {showQuickWorker && canManageMoney && (
+              <div className="mb-2.5 space-y-2 rounded-2xl bg-[#f1f6f3] p-3">
+                <input
+                  type="text"
+                  value={quickWorkerName}
+                  onChange={(e) => setQuickWorkerName(e.target.value)}
+                  placeholder="Nombre del ayudante"
+                  className="field-base bg-white text-sm"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="tel"
+                    value={quickWorkerPhone}
+                    onChange={(e) => setQuickWorkerPhone(e.target.value)}
+                    placeholder="Teléfono (opcional)"
+                    className="field-base flex-1 bg-white text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingWorker}
+                    onClick={() => void handleQuickCreateWorker()}
+                    className="min-h-[48px] shrink-0 rounded-[14px] bg-[#173c2d] px-4 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    {creatingWorker ? '...' : 'Crear'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <select
+              value={workerId}
+              disabled={isEditingPaid}
+              onChange={(e) => setWorkerId(e.target.value)}
+              required
+              className="field-base"
+            >
+              <option value="">Selecciona una persona...</option>
+              {activeWorkers.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+              {editingItem &&
+                !activeWorkers.some((w) => w.id === editingItem.worker_id) &&
+                workersMap.get(editingItem.worker_id) && (
+                  <option value={editingItem.worker_id}>
+                    {workersMap.get(editingItem.worker_id)?.name} (inactivo)
+                  </option>
+                )}
+            </select>
+
+            {activeWorkers.length === 0 && (
+              <p className="mt-1.5 text-xs text-amber-700">
+                {canManageMoney
+                  ? 'Usa «Agregar nuevo» para registrar el primer ayudante.'
+                  : 'Pide al dueño o encargado que agregue los ayudantes primero.'}
+              </p>
+            )}
+          </div>
+
+          {/* Tarifa por kilo (solo admin/encargado) */}
+          {canManageMoney && (
+            <div className="rounded-2xl bg-[#f4f5f3] p-3.5">
+              <div className="flex items-end gap-3">
+                <div className="flex-1">
+                  <label className="field-label">Tarifa por kilo (COP)</label>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    step="any"
+                    min="0"
+                    disabled={isEditingPaid}
+                    value={rateInput}
+                    onChange={(e) => setRateInput(e.target.value)}
+                    placeholder="800"
+                    required
+                    className="field-base tabular-nums bg-white font-semibold"
+                  />
+                </div>
+                <div className="pb-2 text-right">
+                  <p className="text-[11px] font-medium text-[#5a655e]">
+                    Total a pagar
+                  </p>
+                  <p className="tabular-nums text-lg font-extrabold text-[#173c2d]">
+                    {formatCOP(previewTotal)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Tipo de café — chips sin input duplicado */}
+          <div>
+            <label className="field-label">Tipo de café</label>
+            <div className="flex flex-wrap gap-1.5">
+              {typeSuggestions.slice(0, 4).map((t) => {
+                const selected = !showCustomType && coffeeType === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setShowCustomType(false);
+                      setCoffeeType(t);
+                    }}
+                    className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                      selected
+                        ? 'bg-[#173c2d] text-white'
+                        : 'bg-[#f1f3f0] text-[#434e47]'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setShowCustomType((v) => !v)}
+                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                  showCustomType
+                    ? 'bg-[#173c2d] text-white'
+                    : 'bg-[#f1f3f0] text-[#434e47]'
+                }`}
+              >
+                Otro
+              </button>
+            </div>
+            {showCustomType && (
+              <input
+                type="text"
+                value={coffeeType}
+                onChange={(e) => setCoffeeType(e.target.value)}
+                placeholder="Escribe el tipo o estado"
+                required
+                className="field-base mt-2.5 text-sm"
+              />
+            )}
+          </div>
+
+          {/* Lote y Tanda */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label">Lote (opcional)</label>
+              <select
+                value={lotId}
+                onChange={(e) => setLotId(e.target.value)}
+                className="field-base text-sm"
+              >
+                <option value="">Sin lote</option>
+                {activeLots.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="field-label">Tanda (opcional)</label>
+              <select
+                value={batchId}
+                onChange={(e) => setBatchId(e.target.value)}
+                className="field-base text-sm"
+              >
+                <option value="">Sin tanda</option>
+                {batches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.code} · {b.coffee_type}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="field-label">Notas (opcional)</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Alguna observación del día"
+              className="field-base text-sm"
+            />
+          </div>
+        </form>
+      </BottomSheet>
+
+      <Toast
+        message={feedback ?? (!formOpen ? error : null)}
+        tone={feedback ? 'success' : 'error'}
+        onDismiss={() => {
+          setFeedback(null);
+          if (!formOpen) setError(null);
+        }}
+      />
+
       <ConfirmDialog
         open={pendingConfirm !== null}
         title={confirmCopy.title}
         message={confirmCopy.message}
-        confirmLabel={confirmCopy.danger ? 'Sí, eliminar' : 'Guardar cambios'}
+        confirmLabel={confirmCopy.danger ? 'Eliminar' : 'Guardar'}
         danger={confirmCopy.danger}
         loading={saving}
         onConfirm={() => void executeConfirm()}

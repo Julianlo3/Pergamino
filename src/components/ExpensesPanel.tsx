@@ -2,12 +2,10 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   AlertCircle,
   Calendar,
-  CheckCircle2,
   Edit3,
-  Plus,
   Receipt,
   RefreshCw,
-  Settings2,
+  SlidersHorizontal,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -27,6 +25,13 @@ import {
   type PaymentMethod,
 } from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
+import { BottomSheet } from './ui/BottomSheet';
+import { groupByDate } from './ui/dateLabel';
+import { Fab } from './ui/Fab';
+import { FilterChips } from './ui/FilterChips';
+import { EmptyState, ListSkeleton } from './ui/ListStates';
+import { SegmentedControl } from './ui/SegmentedControl';
+import { Toast } from './ui/Toast';
 
 type DateRangeFilter = 'today' | 'week' | 'month' | 'all' | 'custom';
 
@@ -56,7 +61,7 @@ export function ExpensesPanel() {
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // Gestor rápido de categorías (admin/encargado)
+  // Gestor de categorías en sheet
   const [showCatManager, setShowCatManager] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
 
@@ -64,10 +69,13 @@ export function ExpensesPanel() {
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('week');
   const [customDate, setCustomDate] = useState(getBogotaToday());
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
-  // Formulario crear / editar
+  // Sheets de formulario y detalle
   const [editingItem, setEditingItem] = useState<Expense | null>(null);
-  const [formOpen, setFormOpen] = useState(true);
+  const [formOpen, setFormOpen] = useState(false);
+  const [detailItem, setDetailItem] = useState<Expense | null>(null);
+
   const [date, setDate] = useState(getBogotaToday());
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [description, setDescription] = useState('');
@@ -141,9 +149,21 @@ export function ExpensesPanel() {
     setNotes('');
   }, [activeCategories]);
 
-  const startEdit = (item: Expense) => {
-    setEditingItem(item);
+  const openCreateSheet = () => {
+    resetForm();
+    setError(null);
     setFormOpen(true);
+  };
+
+  const closeFormSheet = () => {
+    setFormOpen(false);
+    setError(null);
+    resetForm();
+  };
+
+  const startEdit = (item: Expense) => {
+    setDetailItem(null);
+    setEditingItem(item);
     setDate(item.date);
     setSelectedCategoryId(item.category_id ?? '');
     setDescription(item.description);
@@ -152,7 +172,7 @@ export function ExpensesPanel() {
     setNotes(item.notes ?? '');
     setError(null);
     setFeedback(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setFormOpen(true);
   };
 
   const handleAddCategory = async (e: FormEvent) => {
@@ -176,7 +196,7 @@ export function ExpensesPanel() {
     const created = data as ExpenseCategory;
     setNewCategoryName('');
     setSelectedCategoryId(created.id);
-    setFeedback(`Categoría "${created.name}" creada.`);
+    setFeedback(`Etiqueta "${created.name}" creada.`);
     await fetchData();
   };
 
@@ -236,12 +256,9 @@ export function ExpensesPanel() {
       return;
     }
 
-    setDescription('');
-    setAmountInput('');
-    setNotes('');
-    setFeedback(
-      `Gasto registrado: ${formatCOP(parsedAmount)} en ${categoryName}.`
-    );
+    setFormOpen(false);
+    resetForm();
+    setFeedback(`Gasto guardado: ${formatCOP(parsedAmount)} · ${categoryName}`);
     await fetchData();
   };
 
@@ -260,8 +277,9 @@ export function ExpensesPanel() {
       if (updateErr) {
         setError(`No se pudo actualizar: ${updateErr.message}`);
       } else {
+        setFormOpen(false);
         resetForm();
-        setFeedback('Gasto actualizado correctamente.');
+        setFeedback('Gasto actualizado.');
       }
     } else if (pendingConfirm.kind === 'delete') {
       const { error: deleteErr } = await supabase
@@ -273,8 +291,10 @@ export function ExpensesPanel() {
         setError(`No se pudo eliminar: ${deleteErr.message}`);
       } else {
         if (editingItem?.id === pendingConfirm.item.id) {
+          setFormOpen(false);
           resetForm();
         }
+        setDetailItem(null);
         setFeedback('Gasto eliminado.');
       }
     }
@@ -308,6 +328,11 @@ export function ExpensesPanel() {
     categoryFilter,
   ]);
 
+  const groupedExpenses = useMemo(
+    () => groupByDate(filteredExpenses),
+    [filteredExpenses]
+  );
+
   const summary = useMemo(() => {
     let total = 0;
     const byCategory = new Map<string, number>();
@@ -332,436 +357,492 @@ export function ExpensesPanel() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
   }, [categories, expenses]);
 
+  const periodCaption =
+    dateFilter === 'today'
+      ? 'Hoy'
+      : dateFilter === 'week'
+        ? 'Últimos 7 días'
+        : dateFilter === 'month'
+          ? 'Últimos 30 días'
+          : dateFilter === 'custom'
+            ? formatDateShort(customDate)
+            : 'Todos';
+
   const confirmCopy = (() => {
     if (!pendingConfirm) return { title: '', message: '', danger: false };
     if (pendingConfirm.kind === 'update') {
       return {
-        title: 'Confirmar edición de gasto',
-        message: `¿Guardar cambios de "${pendingConfirm.payload.description}" por ${formatCOP(pendingConfirm.payload.amount)} (${pendingConfirm.payload.category_name})?`,
+        title: 'Guardar cambios',
+        message: `¿Confirmar cambios en "${pendingConfirm.payload.description}" por ${formatCOP(pendingConfirm.payload.amount)}?`,
         danger: false,
       };
     }
     return {
       title: 'Eliminar gasto',
-      message: `¿Eliminar el gasto "${pendingConfirm.item.description}" de ${formatCOP(pendingConfirm.item.amount)}?`,
+      message: `¿Eliminar "${pendingConfirm.item.description}" por ${formatCOP(pendingConfirm.item.amount)}?`,
       danger: true,
     };
   })();
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-stone-900">Gastos</h1>
-          <p className="text-xs text-stone-600">
-            {canManageCategories
-              ? 'Guadaña, jornales, insumos y gastos por categoría.'
-              : 'Registra tus gastos menores propios.'}
-          </p>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {canManageCategories && (
-            <button
-              type="button"
-              onClick={() => setShowCatManager((v) => !v)}
-              className="flex min-h-[42px] items-center gap-1 rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 active:bg-stone-100"
-            >
-              <Settings2 className="h-4 w-4" />
-              Etiquetas
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void fetchData()}
-            disabled={loading}
-            aria-label="Actualizar gastos"
-            className="flex min-h-[42px] items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-stone-700 active:bg-stone-100"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Gestor rápido de categorías */}
-      {showCatManager && canManageCategories && (
-        <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-stone-900">
-              Categorías / etiquetas de gastos
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowCatManager(false)}
-              className="text-xs font-semibold text-stone-500"
-            >
-              Cerrar
-            </button>
-          </div>
-
-          <form onSubmit={handleAddCategory} className="flex gap-2">
-            <input
-              type="text"
-              value={newCategoryName}
-              onChange={(e) => setNewCategoryName(e.target.value)}
-              placeholder="Ej. Herramientas, Empaques..."
-              className="min-h-[42px] flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm"
-            />
-            <button
-              type="submit"
-              className="min-h-[42px] rounded-xl bg-[#1b4332] px-3.5 text-xs font-semibold text-white"
-            >
-              Agregar
-            </button>
-          </form>
-
-          <div className="flex flex-wrap gap-1.5">
-            {categories.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => void handleToggleCategory(c)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  c.active
-                    ? 'bg-emerald-100 text-emerald-900'
-                    : 'bg-stone-100 text-stone-400 line-through'
-                }`}
-              >
-                {c.name}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Resumen */}
-      <section className="rounded-2xl border border-emerald-900/10 bg-[#1b4332] p-4 text-white shadow-xs">
-        <div className="flex items-baseline justify-between gap-2">
+      {/* Summary card */}
+      <section className="rounded-[22px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+        <div className="flex items-start justify-between gap-2">
           <div>
-            <p className="text-xs font-medium text-[#b7e4c7]">
-              Total gastos (filtro)
+            <p className="text-xs font-medium text-[#5a655e]">
+              Total gastos · {periodCaption}
             </p>
-            <p className="mt-1 text-2xl font-extrabold">
+            <p className="tabular-nums mt-1 text-[30px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
               {formatCOP(summary.total)}
             </p>
           </div>
-          <span className="rounded-full bg-[#143326] px-2.5 py-1 text-xs font-semibold text-[#d8f3dc]">
-            {summary.count} {summary.count === 1 ? 'registro' : 'registros'}
+          <span className="rounded-full bg-[#f4f5f3] px-2.5 py-1 text-xs font-semibold text-[#5a655e]">
+            {summary.count} {summary.count === 1 ? 'gasto' : 'gastos'}
           </span>
         </div>
 
         {summary.breakdown.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="no-scrollbar -mx-1 mt-3.5 flex gap-1.5 overflow-x-auto px-1">
             {summary.breakdown.slice(0, 5).map(([catName, amt]) => (
               <span
                 key={catName}
-                className="rounded-xl bg-[#143326] px-2.5 py-1 text-[11px]"
+                className="shrink-0 rounded-full bg-[#f4f5f3] px-3 py-1 text-xs text-[#4f5a53]"
               >
-                <span className="text-[#b7e4c7]">{catName}: </span>
-                <span className="font-bold text-white">{formatCOP(amt)}</span>
+                {catName}{' '}
+                <strong className="tabular-nums font-semibold text-[#111814]">
+                  {formatCOP(amt)}
+                </strong>
               </span>
             ))}
           </div>
         )}
       </section>
 
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
+      {/* Filter bar */}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <FilterChips
+            options={[
+              { value: 'today', label: 'Hoy' },
+              { value: 'week', label: '7 días' },
+              { value: 'month', label: '30 días' },
+              { value: 'all', label: 'Todos' },
+              { value: 'custom', label: 'Fecha' },
+            ]}
+            value={dateFilter}
+            onChange={setDateFilter}
+          />
         </div>
-      )}
 
-      {feedback && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
+        <button
+          type="button"
+          onClick={() => setFiltersOpen(true)}
+          aria-label="Filtrar por categoría"
+          className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+            categoryFilter
+              ? 'bg-[#173c2d] text-white'
+              : 'bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0]'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+        </button>
 
-      {/* Formulario rápido de gasto */}
-      <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-        <div className="flex items-center justify-between gap-2">
+        {canManageCategories && (
           <button
             type="button"
-            onClick={() => setFormOpen((v) => !v)}
-            className="flex items-center gap-2 text-left text-sm font-bold text-stone-900"
+            onClick={() => setShowCatManager(true)}
+            aria-label="Gestionar etiquetas"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95"
           >
-            <Receipt className="h-4 w-4 text-[#1b4332]" />
-            {editingItem ? 'Editar gasto' : 'Registrar gasto'}
+            <Tag className="h-4 w-4" />
           </button>
-          {editingItem ? (
-            <button
-              type="button"
-              onClick={resetForm}
-              className="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-semibold text-stone-700"
-            >
-              Cancelar edición
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setFormOpen((v) => !v)}
-              className="text-xs font-semibold text-[#1b4332]"
-            >
-              {formOpen ? 'Ocultar' : 'Mostrar'}
-            </button>
-          )}
-        </div>
+        )}
 
-        {formOpen && (
-          <form onSubmit={handleSubmit} className="mt-3 space-y-3">
+        <button
+          type="button"
+          onClick={() => void fetchData()}
+          disabled={loading}
+          aria-label="Actualizar"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+
+      {dateFilter === 'custom' && (
+        <div className="flex items-center gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">
+          <Calendar className="h-4 w-4 shrink-0 text-[#5a655e]" />
+          <input
+            type="date"
+            value={customDate}
+            onChange={(e) => setCustomDate(e.target.value)}
+            className="min-h-[36px] flex-1 bg-transparent text-sm font-medium text-[#111814] outline-none"
+          />
+        </div>
+      )}
+
+      {/* Grouped list */}
+      {loading ? (
+        <ListSkeleton rows={4} />
+      ) : groupedExpenses.length === 0 ? (
+        <EmptyState
+          icon={Receipt}
+          title="Sin gastos registrados"
+          description="No hay gastos para este periodo. Toca «Nuevo gasto» para anotar uno."
+        />
+      ) : (
+        <div className="space-y-4">
+          {groupedExpenses.map((group) => {
+            const groupTotal = group.items.reduce(
+              (sum, i) => sum + (Number(i.amount) || 0),
+              0
+            );
+            return (
+              <section key={group.date}>
+                <div className="mb-2 flex items-baseline justify-between px-1">
+                  <h2 className="text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+                    {group.label}
+                  </h2>
+                  <span className="tabular-nums text-xs font-semibold text-[#7c8780]">
+                    {formatCOP(groupTotal)}
+                  </span>
+                </div>
+
+                <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
+                  {group.items.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setDetailItem(item)}
+                      className="flex min-h-[68px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
+                    >
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f4ece3] text-[#7c4d25]">
+                        <Tag className="h-4.5 w-4.5" />
+                      </span>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[15px] font-semibold text-[#111814]">
+                          {item.description}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                          {item.category_name} ·{' '}
+                          {PAYMENT_METHOD_LABELS[item.payment_method]}
+                        </p>
+                      </div>
+
+                      <p className="tabular-nums shrink-0 text-[15px] font-bold text-[#111814]">
+                        {formatCOP(item.amount)}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      <Fab label="Nuevo gasto" onClick={openCreateSheet} />
+
+      {/* Category filter sheet */}
+      <BottomSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title="Filtrar gastos"
+        footer={
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('')}
+              className="min-h-[48px] rounded-[14px] bg-[#eceee9] text-sm font-semibold text-[#111814]"
+            >
+              Limpiar
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen(false)}
+              className="min-h-[48px] rounded-[14px] bg-[#173c2d] text-sm font-semibold text-white"
+            >
+              Aplicar
+            </button>
+          </div>
+        }
+      >
+        <div>
+          <label className="field-label">Categoría</label>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="field-base"
+          >
+            <option value="">Todas las categorías</option>
+            {categoryFilterOptions.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </BottomSheet>
+
+      {/* Categories manager sheet */}
+      <BottomSheet
+        open={showCatManager && canManageCategories}
+        onClose={() => setShowCatManager(false)}
+        title="Etiquetas de gastos"
+        subtitle="Toca una etiqueta para activarla o desactivarla"
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleAddCategory} className="flex gap-2">
+            <input
+              type="text"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="Ej. Herramientas, Empaques..."
+              className="field-base flex-1 text-sm"
+            />
+            <button
+              type="submit"
+              className="min-h-[48px] shrink-0 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
+            >
+              Agregar
+            </button>
+          </form>
+
+          <div className="flex flex-wrap gap-2">
+            {categories.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => void handleToggleCategory(c)}
+                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition active:scale-95 ${
+                  c.active
+                    ? 'bg-[#e6efe9] text-[#173c2d]'
+                    : 'bg-[#f1f3f0] text-[#8d9791] line-through'
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Detail sheet */}
+      <BottomSheet
+        open={detailItem !== null}
+        onClose={() => setDetailItem(null)}
+        title={detailItem?.description ?? 'Gasto'}
+        subtitle={detailItem ? formatDateShort(detailItem.date) : ''}
+        footer={
+          detailItem && (
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => startEdit(detailItem)}
+                className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
+              >
+                <Edit3 className="h-4 w-4" />
+                Editar
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setPendingConfirm({ kind: 'delete', item: detailItem })
+                }
+                aria-label="Eliminar gasto"
+                className="flex min-h-[50px] w-[54px] items-center justify-center rounded-[14px] bg-rose-50 text-[#be123c] active:bg-rose-100"
+              >
+                <Trash2 className="h-4.5 w-4.5" />
+              </button>
+            </div>
+          )
+        }
+      >
+        {detailItem && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-[#f4f5f3] p-4 text-center">
+              <p className="tabular-nums text-[34px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+                {formatCOP(detailItem.amount)}
+              </p>
+              <span className="mt-2 inline-flex rounded-full bg-[#e6efe9] px-2.5 py-0.5 text-[11px] font-semibold text-[#173c2d]">
+                {detailItem.category_name}
+              </span>
+            </div>
+
+            <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9] text-sm">
+              <div className="flex items-center justify-between px-4 py-3">
+                <span className="text-[#5a655e]">Medio de pago</span>
+                <span className="font-semibold text-[#111814]">
+                  {PAYMENT_METHOD_LABELS[detailItem.payment_method]}
+                </span>
+              </div>
+              {detailItem.notes && (
+                <div className="px-4 py-3">
+                  <p className="text-xs text-[#5a655e]">Notas</p>
+                  <p className="mt-1 text-sm text-[#111814]">
+                    {detailItem.notes}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Create / Edit Bottom Sheet */}
+      <BottomSheet
+        open={formOpen}
+        onClose={closeFormSheet}
+        title={editingItem ? 'Editar gasto' : 'Nuevo gasto'}
+        footer={
+          <button
+            type="submit"
+            form="expense-form"
+            disabled={saving}
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
+          >
+            {saving
+              ? 'Guardando...'
+              : editingItem
+                ? 'Guardar cambios'
+                : 'Guardar gasto'}
+          </button>
+        }
+      >
+        <form id="expense-form" onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Amount prominent */}
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-stone-700">
-                Categoría / etiqueta
+              <label className="field-label">Valor (COP)</label>
+              <input
+                type="number"
+                inputMode="numeric"
+                step="any"
+                min="1"
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value)}
+                placeholder="0"
+                required
+                className="field-base tabular-nums text-xl font-bold"
+              />
+            </div>
+
+            <div>
+              <label className="field-label">Fecha</label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                required
+                className="field-base text-sm"
+              />
+            </div>
+          </div>
+
+          {/* Description */}
+          <div>
+            <label className="field-label">Descripción</label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Ej. 2 jornales guadaña, bulto de abono..."
+              required
+              className="field-base text-sm"
+            />
+          </div>
+
+          {/* Category chips (single control, no duplicate select!) */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-semibold text-[#4f5a53]">
+                Categoría
               </label>
-              <div className="mb-2 flex flex-wrap gap-1.5">
+              {canManageCategories && (
+                <button
+                  type="button"
+                  onClick={() => setShowCatManager(true)}
+                  className="text-xs font-semibold text-[#173c2d]"
+                >
+                  Gestionar
+                </button>
+              )}
+            </div>
+            {activeCategories.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
                 {activeCategories.map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
                     onClick={() => setSelectedCategoryId(cat.id)}
-                    className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                    className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
                       selectedCategoryId === cat.id
-                        ? 'bg-[#1b4332] text-white'
-                        : 'bg-stone-100 text-stone-700 active:bg-stone-200'
+                        ? 'bg-[#173c2d] text-white'
+                        : 'bg-[#f1f3f0] text-[#434e47]'
                     }`}
                   >
                     {cat.name}
                   </button>
                 ))}
               </div>
-              <select
-                value={selectedCategoryId}
-                onChange={(e) => setSelectedCategoryId(e.target.value)}
-                required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="">Selecciona categoría...</option>
-                {activeCategories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            ) : (
+              <p className="text-xs text-[#7c8780]">
+                Sin etiquetas activas — se guardará como «Otros».
+              </p>
+            )}
+          </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Descripción
-              </label>
-              <input
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Ej. 2 jornales guadaña, bulto abono..."
-                required
-                className="min-h-[46px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Valor (COP)
-                </label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  step="any"
-                  min="1"
-                  value={amountInput}
-                  onChange={(e) => setAmountInput(e.target.value)}
-                  placeholder="Ej. 60000"
-                  required
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-base font-bold text-stone-900"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Fecha
-                </label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  required
-                  className="min-h-[48px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Medio de pago
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) =>
-                    setPaymentMethod(e.target.value as PaymentMethod)
-                  }
-                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="efectivo">Efectivo</option>
-                  <option value="transferencia">Transferencia</option>
-                  <option value="otro">Otro</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Notas (opcional)
-                </label>
-                <input
-                  type="text"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Detalle adicional"
-                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#1b4332] px-4 py-3 text-sm font-bold text-white shadow-xs active:bg-[#143326] disabled:opacity-50"
-            >
-              <Plus className="h-4 w-4" />
-              {saving
-                ? 'Guardando...'
-                : editingItem
-                  ? 'Guardar cambios'
-                  : 'Registrar gasto'}
-            </button>
-          </form>
-        )}
-      </section>
-
-      {/* Filtros */}
-      <section className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ['today', 'Hoy'],
-              ['week', '7 días'],
-              ['month', '30 días'],
-              ['all', 'Todos'],
-              ['custom', 'Elegir fecha'],
-            ] as [DateRangeFilter, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setDateFilter(key)}
-              className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-semibold transition ${
-                dateFilter === key
-                  ? 'bg-[#1b4332] text-white'
-                  : 'bg-stone-100 text-stone-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {dateFilter === 'custom' && (
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-stone-500" />
-            <input
-              type="date"
-              value={customDate}
-              onChange={(e) => setCustomDate(e.target.value)}
-              className="min-h-[42px] flex-1 rounded-xl border border-stone-300 px-3 py-1.5 text-sm"
+          {/* Payment method segmented control */}
+          <div>
+            <label className="field-label">Medio de pago</label>
+            <SegmentedControl
+              size="sm"
+              options={[
+                { value: 'efectivo', label: 'Efectivo' },
+                { value: 'transferencia', label: 'Transferencia' },
+                { value: 'otro', label: 'Otro' },
+              ]}
+              value={paymentMethod}
+              onChange={(val) => setPaymentMethod(val as PaymentMethod)}
             />
           </div>
-        )}
 
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-        >
-          <option value="">Todas las categorías</option>
-          {categoryFilterOptions.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </section>
+          <div>
+            <label className="field-label">Notas (opcional)</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Detalle adicional"
+              className="field-base text-sm"
+            />
+          </div>
+        </form>
+      </BottomSheet>
 
-      {/* Listado de gastos */}
-      {loading ? (
-        <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Cargando gastos...
-        </div>
-      ) : filteredExpenses.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          No hay gastos para los filtros seleccionados.
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {filteredExpenses.map((item) => (
-            <article
-              key={item.id}
-              className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#e9f5ee] px-2.5 py-0.5 text-[11px] font-semibold text-[#1b4332]">
-                    <Tag className="h-3 w-3" />
-                    {item.category_name}
-                  </span>
-                  <p className="mt-1.5 text-sm font-bold text-stone-900">
-                    {item.description}
-                  </p>
-                  <p className="mt-0.5 text-xs text-stone-500">
-                    {formatDateShort(item.date)} ·{' '}
-                    {PAYMENT_METHOD_LABELS[item.payment_method]}
-                  </p>
-                </div>
-
-                <p className="shrink-0 text-base font-extrabold text-stone-900">
-                  {formatCOP(item.amount)}
-                </p>
-              </div>
-
-              {item.notes && (
-                <p className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs text-stone-600">
-                  {item.notes}
-                </p>
-              )}
-
-              <div className="mt-3 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => startEdit(item)}
-                  className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-                >
-                  <Edit3 className="h-3.5 w-3.5" />
-                  Editar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPendingConfirm({ kind: 'delete', item })}
-                  aria-label={`Eliminar gasto ${item.description}`}
-                  className="flex min-h-[42px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-rose-700 active:bg-rose-100"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      <Toast
+        message={feedback ?? (!formOpen ? error : null)}
+        tone={feedback ? 'success' : 'error'}
+        onDismiss={() => {
+          setFeedback(null);
+          if (!formOpen) setError(null);
+        }}
+      />
 
       <ConfirmDialog
         open={pendingConfirm !== null}
         title={confirmCopy.title}
         message={confirmCopy.message}
-        confirmLabel={confirmCopy.danger ? 'Sí, eliminar' : 'Guardar cambios'}
+        confirmLabel={confirmCopy.danger ? 'Eliminar' : 'Guardar'}
         danger={confirmCopy.danger}
         loading={saving}
         onConfirm={() => void executeConfirm()}
