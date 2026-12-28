@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -98,6 +98,8 @@ export function ExpensesPanel() {
   const [editingItem, setEditingItem] = useState<Expense | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [detailItem, setDetailItem] = useState<Expense | null>(null);
+  const [sessionSavedCount, setSessionSavedCount] = useState(0);
+  const amountRef = useRef<HTMLInputElement>(null);
 
   const [date, setDate] = useState(getBogotaToday());
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
@@ -174,12 +176,14 @@ export function ExpensesPanel() {
 
   const openCreateSheet = () => {
     resetForm();
+    setSessionSavedCount(0);
     setError(null);
     setFormOpen(true);
   };
 
   const closeFormSheet = () => {
     setFormOpen(false);
+    setSessionSavedCount(0);
     setError(null);
     resetForm();
   };
@@ -232,8 +236,7 @@ export function ExpensesPanel() {
     await fetchData();
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitExpense = async (keepOpen: boolean) => {
     if (!supabase) return;
     setError(null);
     setFeedback(null);
@@ -279,10 +282,30 @@ export function ExpensesPanel() {
       return;
     }
 
+    if (keepOpen) {
+      const nextCount = sessionSavedCount + 1;
+      setSessionSavedCount(nextCount);
+      setAmountInput('');
+      setDescription('');
+      setNotes('');
+      setFeedback(
+        `Guardado #${nextCount}: ${formatCOP(parsedAmount)} · ${categoryName}`
+      );
+      void fetchData();
+      window.setTimeout(() => amountRef.current?.focus(), 60);
+      return;
+    }
+
     setFormOpen(false);
+    setSessionSavedCount(0);
     resetForm();
     setFeedback(`Gasto guardado: ${formatCOP(parsedAmount)} · ${categoryName}`);
     await fetchData();
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitExpense(false);
   };
 
   const executeConfirm = async () => {
@@ -833,19 +856,41 @@ export function ExpensesPanel() {
         open={formOpen}
         onClose={closeFormSheet}
         title={editingItem ? 'Editar gasto' : 'Nuevo gasto'}
+        subtitle={
+          !editingItem && sessionSavedCount > 0
+            ? `${sessionSavedCount} ${sessionSavedCount === 1 ? 'guardado' : 'guardados'} · Mantiene fecha, categoría y medio`
+            : undefined
+        }
         footer={
-          <button
-            type="submit"
-            form="expense-form"
-            disabled={saving}
-            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
-          >
-            {saving
-              ? 'Guardando...'
-              : editingItem
-                ? 'Guardar cambios'
-                : 'Guardar gasto'}
-          </button>
+          editingItem ? (
+            <button
+              type="submit"
+              form="expense-form"
+              disabled={saving}
+              className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
+            >
+              {saving ? 'Guardando...' : 'Guardar cambios'}
+            </button>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitExpense(true)}
+                className="flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#e6efe9] px-3 py-2.5 text-[14px] font-semibold text-[#173c2d] transition active:scale-[0.98] active:bg-[#d7e6dd] disabled:opacity-50"
+              >
+                {saving ? 'Guardando...' : 'Guardar y seguir'}
+              </button>
+              <button
+                type="submit"
+                form="expense-form"
+                disabled={saving}
+                className="flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#173c2d] px-3 py-2.5 text-[14px] font-semibold text-white transition active:scale-[0.98] active:bg-[#102c21] disabled:opacity-50"
+              >
+                {saving ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          )
         }
       >
         <form id="expense-form" onSubmit={handleSubmit} className="space-y-4">
@@ -860,6 +905,7 @@ export function ExpensesPanel() {
             <div>
               <label className="field-label">Valor (COP)</label>
               <input
+                ref={amountRef}
                 type="number"
                 inputMode="numeric"
                 step="any"
