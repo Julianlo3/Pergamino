@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   Calendar,
@@ -102,6 +102,8 @@ export function HarvestsPanel() {
   const [detailItem, setDetailItem] = useState<Harvest | null>(null);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [showCustomType, setShowCustomType] = useState(false);
+  const [sessionSavedCount, setSessionSavedCount] = useState(0);
+  const kilosRef = useRef<HTMLInputElement>(null);
 
   const [date, setDate] = useState(getBogotaToday());
   const [workerId, setWorkerId] = useState('');
@@ -243,12 +245,14 @@ export function HarvestsPanel() {
 
   const openCreateSheet = () => {
     resetForm();
+    setSessionSavedCount(0);
     setError(null);
     setFormOpen(true);
   };
 
   const closeFormSheet = () => {
     setFormOpen(false);
+    setSessionSavedCount(0);
     setError(null);
     resetForm();
   };
@@ -323,8 +327,7 @@ export function HarvestsPanel() {
     setFeedback(`"${created.name}" agregado.`);
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const submitHarvest = async (keepOpen: boolean) => {
     if (!supabase) return;
     setError(null);
     setFeedback(null);
@@ -398,12 +401,33 @@ export function HarvestsPanel() {
       localStorage.setItem(LAST_RATE_STORAGE_KEY, String(parsedRate));
     }
 
+    if (keepOpen) {
+      const nextCount = sessionSavedCount + 1;
+      setSessionSavedCount(nextCount);
+      setKilosInput('');
+      setWorkerId('');
+      setNotes('');
+      setShowQuickWorker(false);
+      setFeedback(
+        `Guardado #${nextCount}: ${formatKilos(parsedKilos)} · ${workerName}`
+      );
+      void fetchData();
+      window.setTimeout(() => kilosRef.current?.focus(), 60);
+      return;
+    }
+
     setFormOpen(false);
+    setSessionSavedCount(0);
     resetForm();
     setFeedback(
       `Guardado: ${formatKilos(parsedKilos)} de ${cleanType} · ${workerName}`
     );
     await fetchData();
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitHarvest(false);
   };
 
   const executeConfirm = async () => {
@@ -962,20 +986,42 @@ export function HarvestsPanel() {
         open={formOpen}
         onClose={closeFormSheet}
         title={editingItem ? 'Editar entrega' : 'Nueva recolección'}
+        subtitle={
+          !editingItem && sessionSavedCount > 0
+            ? `${sessionSavedCount} ${sessionSavedCount === 1 ? 'guardada' : 'guardadas'} · Mantiene fecha, tarifa, tipo, lote y tanda`
+            : undefined
+        }
         fullHeight
         footer={
-          <button
-            type="submit"
-            form="harvest-form"
-            disabled={saving}
-            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
-          >
-            {saving
-              ? 'Guardando...'
-              : editingItem
-                ? 'Guardar cambios'
-                : 'Guardar recolección'}
-          </button>
+          editingItem ? (
+            <button
+              type="submit"
+              form="harvest-form"
+              disabled={saving}
+              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#173c2d] px-4 py-3 text-[15px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21] disabled:opacity-50"
+            >
+              {saving ? 'Guardando...' : 'Guardar cambios'}
+            </button>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitHarvest(true)}
+                className="flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#e6efe9] px-3 py-2.5 text-[14px] font-semibold text-[#173c2d] transition active:scale-[0.98] active:bg-[#d7e6dd] disabled:opacity-50"
+              >
+                {saving ? 'Guardando...' : 'Guardar y seguir'}
+              </button>
+              <button
+                type="submit"
+                form="harvest-form"
+                disabled={saving}
+                className="flex min-h-[50px] items-center justify-center rounded-[14px] bg-[#173c2d] px-3 py-2.5 text-[14px] font-semibold text-white transition active:scale-[0.98] active:bg-[#102c21] disabled:opacity-50"
+              >
+                {saving ? 'Guardando...' : 'Guardar'}
+              </button>
+            </div>
+          )
         }
       >
         <form id="harvest-form" onSubmit={handleSubmit} className="space-y-4">
@@ -999,6 +1045,7 @@ export function HarvestsPanel() {
             <div>
               <label className="field-label">Kilos (kg)</label>
               <input
+                ref={kilosRef}
                 type="number"
                 inputMode="decimal"
                 step="0.01"
