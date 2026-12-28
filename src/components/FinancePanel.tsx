@@ -27,8 +27,14 @@ import {
 } from '../types/database';
 import { BottomSheet } from './ui/BottomSheet';
 import { FilterChips } from './ui/FilterChips';
+import {
+  MonthYearPicker,
+  buildYearOptions,
+  getCurrentBogotaMonthYear,
+  getMonthDateBounds,
+} from './ui/MonthYearPicker';
 
-type PeriodPreset = 'this_month' | '30d' | '6m' | 'all' | 'custom';
+type PeriodPreset = 'this_month' | 'month_year' | '30d' | '6m' | 'all' | 'custom';
 
 const MONTH_NAMES = [
   'Ene',
@@ -62,6 +68,9 @@ export function FinancePanel() {
   const todayStr = getBogotaToday();
 
   const [period, setPeriod] = useState<PeriodPreset>('this_month');
+  const [selectedMonthYear, setSelectedMonthYear] = useState(
+    getCurrentBogotaMonthYear
+  );
   const [customStart, setCustomStart] = useState(getMonthStartBogota());
   const [customEnd, setCustomEnd] = useState(todayStr);
   const [exportOpen, setExportOpen] = useState(false);
@@ -71,9 +80,24 @@ export function FinancePanel() {
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const availableYears = useMemo(
+    () =>
+      buildYearOptions(
+        selectedMonthYear.year,
+        summary?.monthly_series.map((m) => `${m.month}-01`) ?? []
+      ),
+    [selectedMonthYear.year, summary]
+  );
+
   const dateRange = useMemo<{ start: string | null; end: string | null }>(() => {
     if (period === 'this_month') {
       return { start: getMonthStartBogota(), end: todayStr };
+    }
+    if (period === 'month_year') {
+      return getMonthDateBounds(
+        selectedMonthYear.year,
+        selectedMonthYear.month
+      );
     }
     if (period === '30d') {
       return { start: getBogotaDaysAgo(29), end: todayStr };
@@ -88,7 +112,7 @@ export function FinancePanel() {
       };
     }
     return { start: null, end: null };
-  }, [period, todayStr, customStart, customEnd]);
+  }, [period, selectedMonthYear, todayStr, customStart, customEnd]);
 
   const fetchSummary = useCallback(async () => {
     if (!supabase) return;
@@ -331,6 +355,7 @@ export function FinancePanel() {
           <FilterChips
             options={[
               { value: 'this_month', label: 'Este mes' },
+              { value: 'month_year', label: 'Mes' },
               { value: '30d', label: '30 días' },
               { value: '6m', label: '6 meses' },
               { value: 'all', label: 'Todo' },
@@ -361,6 +386,14 @@ export function FinancePanel() {
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+
+      {period === 'month_year' && (
+        <MonthYearPicker
+          value={selectedMonthYear}
+          onChange={setSelectedMonthYear}
+          years={availableYears}
+        />
+      )}
 
       {period === 'custom' && (
         <div className="grid grid-cols-2 gap-2.5 rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">

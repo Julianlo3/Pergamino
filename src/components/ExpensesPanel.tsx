@@ -32,10 +32,23 @@ import { groupByDate } from './ui/dateLabel';
 import { Fab } from './ui/Fab';
 import { FilterChips } from './ui/FilterChips';
 import { EmptyState, ListSkeleton } from './ui/ListStates';
+import {
+  MonthYearPicker,
+  buildYearOptions,
+  formatMonthYearLabel,
+  getCurrentBogotaMonthYear,
+  getMonthDateBounds,
+} from './ui/MonthYearPicker';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Toast } from './ui/Toast';
 
-type DateRangeFilter = 'today' | 'week' | 'month' | 'all' | 'custom';
+type DateRangeFilter =
+  | 'today'
+  | 'week'
+  | 'month'
+  | 'month_year'
+  | 'all'
+  | 'custom';
 type GroupMode = 'category' | 'date';
 
 interface ExpensePayload {
@@ -74,6 +87,9 @@ export function ExpensesPanel() {
     Record<string, boolean>
   >({});
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('week');
+  const [selectedMonthYear, setSelectedMonthYear] = useState(
+    getCurrentBogotaMonthYear
+  );
   const [customDate, setCustomDate] = useState(getBogotaToday());
   const [categoryFilter, setCategoryFilter] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -314,12 +330,29 @@ export function ExpensesPanel() {
   const todayStr = getBogotaToday();
   const weekAgoStr = getBogotaDaysAgo(6);
   const monthAgoStr = getBogotaDaysAgo(29);
+  const monthBounds = useMemo(
+    () => getMonthDateBounds(selectedMonthYear.year, selectedMonthYear.month),
+    [selectedMonthYear]
+  );
+  const availableYears = useMemo(
+    () =>
+      buildYearOptions(
+        selectedMonthYear.year,
+        expenses.map((e) => e.date)
+      ),
+    [selectedMonthYear.year, expenses]
+  );
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((item) => {
       if (dateFilter === 'today' && item.date !== todayStr) return false;
       if (dateFilter === 'week' && item.date < weekAgoStr) return false;
       if (dateFilter === 'month' && item.date < monthAgoStr) return false;
+      if (
+        dateFilter === 'month_year' &&
+        (item.date < monthBounds.start || item.date > monthBounds.end)
+      )
+        return false;
       if (dateFilter === 'custom' && customDate && item.date !== customDate)
         return false;
       if (categoryFilter && item.category_name !== categoryFilter) return false;
@@ -331,6 +364,7 @@ export function ExpensesPanel() {
     todayStr,
     weekAgoStr,
     monthAgoStr,
+    monthBounds,
     customDate,
     categoryFilter,
   ]);
@@ -396,9 +430,14 @@ export function ExpensesPanel() {
         ? 'Últimos 7 días'
         : dateFilter === 'month'
           ? 'Últimos 30 días'
-          : dateFilter === 'custom'
-            ? formatDateShort(customDate)
-            : 'Todos';
+          : dateFilter === 'month_year'
+            ? formatMonthYearLabel(
+                selectedMonthYear.year,
+                selectedMonthYear.month
+              )
+            : dateFilter === 'custom'
+              ? formatDateShort(customDate)
+              : 'Todos';
 
   const confirmCopy = (() => {
     if (!pendingConfirm) return { title: '', message: '', danger: false };
@@ -455,6 +494,7 @@ export function ExpensesPanel() {
               { value: 'today', label: 'Hoy' },
               { value: 'week', label: '7 días' },
               { value: 'month', label: '30 días' },
+              { value: 'month_year', label: 'Mes' },
               { value: 'all', label: 'Todos' },
               { value: 'custom', label: 'Fecha' },
             ]}
@@ -497,6 +537,14 @@ export function ExpensesPanel() {
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+
+      {dateFilter === 'month_year' && (
+        <MonthYearPicker
+          value={selectedMonthYear}
+          onChange={setSelectedMonthYear}
+          years={availableYears}
+        />
+      )}
 
       {dateFilter === 'custom' && (
         <div className="flex items-center gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">

@@ -39,9 +39,16 @@ import { groupByDate } from './ui/dateLabel';
 import { Fab } from './ui/Fab';
 import { FilterChips } from './ui/FilterChips';
 import { EmptyState, ListSkeleton } from './ui/ListStates';
+import {
+  MonthYearPicker,
+  buildYearOptions,
+  formatMonthYearLabel,
+  getCurrentBogotaMonthYear,
+  getMonthDateBounds,
+} from './ui/MonthYearPicker';
 import { Toast } from './ui/Toast';
 
-type DateRangeFilter = 'today' | 'week' | 'all' | 'custom';
+type DateRangeFilter = 'today' | 'week' | 'month_year' | 'all' | 'custom';
 type PaidFilter = 'all' | 'unpaid' | 'paid';
 
 interface HarvestFormPayload {
@@ -80,6 +87,9 @@ export function HarvestsPanel() {
 
   // Filtros
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('today');
+  const [selectedMonthYear, setSelectedMonthYear] = useState(
+    getCurrentBogotaMonthYear
+  );
   const [customDate, setCustomDate] = useState(getBogotaToday());
   const [workerFilter, setWorkerFilter] = useState('');
   const [paidFilter, setPaidFilter] = useState<PaidFilter>('all');
@@ -463,11 +473,28 @@ export function HarvestsPanel() {
 
   const todayStr = getBogotaToday();
   const weekAgoStr = getBogotaDaysAgo(6);
+  const monthBounds = useMemo(
+    () => getMonthDateBounds(selectedMonthYear.year, selectedMonthYear.month),
+    [selectedMonthYear]
+  );
+  const availableYears = useMemo(
+    () =>
+      buildYearOptions(
+        selectedMonthYear.year,
+        harvests.map((h) => h.date)
+      ),
+    [selectedMonthYear.year, harvests]
+  );
 
   const filteredHarvests = useMemo(() => {
     return harvests.filter((h) => {
       if (dateFilter === 'today' && h.date !== todayStr) return false;
       if (dateFilter === 'week' && h.date < weekAgoStr) return false;
+      if (
+        dateFilter === 'month_year' &&
+        (h.date < monthBounds.start || h.date > monthBounds.end)
+      )
+        return false;
       if (dateFilter === 'custom' && customDate && h.date !== customDate)
         return false;
       if (workerFilter && h.worker_id !== workerFilter) return false;
@@ -482,6 +509,7 @@ export function HarvestsPanel() {
     dateFilter,
     todayStr,
     weekAgoStr,
+    monthBounds,
     customDate,
     workerFilter,
     canManageMoney,
@@ -527,9 +555,14 @@ export function HarvestsPanel() {
       ? 'Hoy'
       : dateFilter === 'week'
         ? 'Últimos 7 días'
-        : dateFilter === 'custom'
-          ? formatDateShort(customDate)
-          : 'Todas las fechas';
+        : dateFilter === 'month_year'
+          ? formatMonthYearLabel(
+              selectedMonthYear.year,
+              selectedMonthYear.month
+            )
+          : dateFilter === 'custom'
+            ? formatDateShort(customDate)
+            : 'Todas las fechas';
 
   const confirmCopy = (() => {
     if (!pendingConfirm) return { title: '', message: '', danger: false };
@@ -615,6 +648,7 @@ export function HarvestsPanel() {
             options={[
               { value: 'today', label: 'Hoy' },
               { value: 'week', label: '7 días' },
+              { value: 'month_year', label: 'Mes' },
               { value: 'all', label: 'Todas' },
               { value: 'custom', label: 'Fecha' },
             ]}
@@ -649,6 +683,14 @@ export function HarvestsPanel() {
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+
+      {dateFilter === 'month_year' && (
+        <MonthYearPicker
+          value={selectedMonthYear}
+          onChange={setSelectedMonthYear}
+          years={availableYears}
+        />
+      )}
 
       {dateFilter === 'custom' && (
         <div className="flex items-center gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">

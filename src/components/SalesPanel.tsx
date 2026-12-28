@@ -32,10 +32,23 @@ import { groupByDate } from './ui/dateLabel';
 import { Fab } from './ui/Fab';
 import { FilterChips } from './ui/FilterChips';
 import { EmptyState, ListSkeleton } from './ui/ListStates';
+import {
+  MonthYearPicker,
+  buildYearOptions,
+  formatMonthYearLabel,
+  getCurrentBogotaMonthYear,
+  getMonthDateBounds,
+} from './ui/MonthYearPicker';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Toast } from './ui/Toast';
 
-type DateRangeFilter = 'today' | 'week' | 'month' | 'all' | 'custom';
+type DateRangeFilter =
+  | 'today'
+  | 'week'
+  | 'month'
+  | 'month_year'
+  | 'all'
+  | 'custom';
 
 interface SalePayload {
   date: string;
@@ -71,6 +84,9 @@ export function SalesPanel() {
 
   // Filtros (encargado solo ve hoy)
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('today');
+  const [selectedMonthYear, setSelectedMonthYear] = useState(
+    getCurrentBogotaMonthYear
+  );
   const [customDate, setCustomDate] = useState(todayStr);
 
   // Sheets de formulario y detalle
@@ -382,6 +398,18 @@ export function SalesPanel() {
 
   const weekAgoStr = getBogotaDaysAgo(6);
   const monthAgoStr = getBogotaDaysAgo(29);
+  const monthBounds = useMemo(
+    () => getMonthDateBounds(selectedMonthYear.year, selectedMonthYear.month),
+    [selectedMonthYear]
+  );
+  const availableYears = useMemo(
+    () =>
+      buildYearOptions(
+        selectedMonthYear.year,
+        sales.map((s) => s.date)
+      ),
+    [selectedMonthYear.year, sales]
+  );
 
   const filteredSales = useMemo(() => {
     return sales.filter((item) => {
@@ -389,11 +417,25 @@ export function SalesPanel() {
       if (dateFilter === 'today' && item.date !== todayStr) return false;
       if (dateFilter === 'week' && item.date < weekAgoStr) return false;
       if (dateFilter === 'month' && item.date < monthAgoStr) return false;
+      if (
+        dateFilter === 'month_year' &&
+        (item.date < monthBounds.start || item.date > monthBounds.end)
+      )
+        return false;
       if (dateFilter === 'custom' && customDate && item.date !== customDate)
         return false;
       return true;
     });
-  }, [sales, isAdmin, dateFilter, todayStr, weekAgoStr, monthAgoStr, customDate]);
+  }, [
+    sales,
+    isAdmin,
+    dateFilter,
+    todayStr,
+    weekAgoStr,
+    monthAgoStr,
+    monthBounds,
+    customDate,
+  ]);
 
   const groupedSales = useMemo(() => groupByDate(filteredSales), [filteredSales]);
 
@@ -415,9 +457,14 @@ export function SalesPanel() {
         ? 'Últimos 7 días'
         : dateFilter === 'month'
           ? 'Últimos 30 días'
-          : dateFilter === 'custom'
-            ? formatDateShort(customDate)
-            : 'Todas';
+          : dateFilter === 'month_year'
+            ? formatMonthYearLabel(
+                selectedMonthYear.year,
+                selectedMonthYear.month
+              )
+            : dateFilter === 'custom'
+              ? formatDateShort(customDate)
+              : 'Todas';
 
   const confirmCopy = (() => {
     if (!pendingConfirm) return { title: '', message: '', danger: false };
@@ -481,6 +528,7 @@ export function SalesPanel() {
                 { value: 'today', label: 'Hoy' },
                 { value: 'week', label: '7 días' },
                 { value: 'month', label: '30 días' },
+                { value: 'month_year', label: 'Mes' },
                 { value: 'all', label: 'Todas' },
                 { value: 'custom', label: 'Fecha' },
               ]}
@@ -504,6 +552,14 @@ export function SalesPanel() {
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+
+      {isAdmin && dateFilter === 'month_year' && (
+        <MonthYearPicker
+          value={selectedMonthYear}
+          onChange={setSelectedMonthYear}
+          years={availableYears}
+        />
+      )}
 
       {isAdmin && dateFilter === 'custom' && (
         <div className="flex items-center gap-2.5 rounded-2xl bg-white px-3.5 py-2.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">

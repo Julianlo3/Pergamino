@@ -33,10 +33,17 @@ import { BottomSheet } from './ui/BottomSheet';
 import { Fab } from './ui/Fab';
 import { FilterChips } from './ui/FilterChips';
 import { EmptyState, ListSkeleton } from './ui/ListStates';
+import {
+  MonthYearPicker,
+  buildYearOptions,
+  formatMonthYearLabel,
+  getCurrentBogotaMonthYear,
+  getMonthDateBounds,
+} from './ui/MonthYearPicker';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Toast } from './ui/Toast';
 
-type PeriodFilter = 'today' | 'week' | 'month' | 'all';
+type PeriodFilter = 'today' | 'week' | 'month' | 'month_year' | 'all';
 type StatusFilter = 'active' | 'all' | 'pending_pay';
 
 type ConfirmAction =
@@ -71,6 +78,9 @@ export function WorkersPanel() {
 
   // Filtros
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('all');
+  const [selectedMonthYear, setSelectedMonthYear] = useState(
+    getCurrentBogotaMonthYear
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [searchQuery, setSearchQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -157,22 +167,53 @@ export function WorkersPanel() {
     [workers]
   );
 
-  const periodStartDate = useMemo(() => {
-    if (periodFilter === 'today') return getBogotaToday();
-    if (periodFilter === 'week') return getBogotaDaysAgo(6);
-    if (periodFilter === 'month') return getBogotaDaysAgo(29);
-    return null;
-  }, [periodFilter]);
+  const periodBounds = useMemo<{
+    start: string | null;
+    end: string | null;
+  }>(() => {
+    if (periodFilter === 'today') {
+      const today = getBogotaToday();
+      return { start: today, end: null };
+    }
+    if (periodFilter === 'week') {
+      return { start: getBogotaDaysAgo(6), end: null };
+    }
+    if (periodFilter === 'month') {
+      return { start: getBogotaDaysAgo(29), end: null };
+    }
+    if (periodFilter === 'month_year') {
+      return getMonthDateBounds(
+        selectedMonthYear.year,
+        selectedMonthYear.month
+      );
+    }
+    return { start: null, end: null };
+  }, [periodFilter, selectedMonthYear]);
+
+  const availableYears = useMemo(
+    () =>
+      buildYearOptions(selectedMonthYear.year, [
+        ...harvests.map((h) => h.date),
+        ...payments.map((p) => p.date),
+      ]),
+    [selectedMonthYear.year, harvests, payments]
+  );
 
   const periodHarvests = useMemo(() => {
-    if (!periodStartDate) return harvests;
-    return harvests.filter((h) => h.date >= periodStartDate);
-  }, [harvests, periodStartDate]);
+    return harvests.filter((h) => {
+      if (periodBounds.start && h.date < periodBounds.start) return false;
+      if (periodBounds.end && h.date > periodBounds.end) return false;
+      return true;
+    });
+  }, [harvests, periodBounds]);
 
   const periodPayments = useMemo(() => {
-    if (!periodStartDate) return payments;
-    return payments.filter((p) => p.date >= periodStartDate);
-  }, [payments, periodStartDate]);
+    return payments.filter((p) => {
+      if (periodBounds.start && p.date < periodBounds.start) return false;
+      if (periodBounds.end && p.date > periodBounds.end) return false;
+      return true;
+    });
+  }, [payments, periodBounds]);
 
   const statsByWorker = useMemo(() => {
     const map = new Map<
@@ -505,7 +546,12 @@ export function WorkersPanel() {
         ? '7 días'
         : periodFilter === 'month'
           ? '30 días'
-          : 'Todo';
+          : periodFilter === 'month_year'
+            ? formatMonthYearLabel(
+                selectedMonthYear.year,
+                selectedMonthYear.month
+              )
+            : 'Todo';
 
   const selectedWorker = selectedWorkerId
     ? (workersMap.get(selectedWorkerId) ?? null)
@@ -571,6 +617,7 @@ export function WorkersPanel() {
               { value: 'today', label: 'Hoy' },
               { value: 'week', label: '7 días' },
               { value: 'month', label: '30 días' },
+              { value: 'month_year', label: 'Mes' },
               { value: 'all', label: 'Todo' },
             ]}
             value={periodFilter}
@@ -601,6 +648,15 @@ export function WorkersPanel() {
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+
+      {/* Month/Year picker when active */}
+      {periodFilter === 'month_year' && (
+        <MonthYearPicker
+          value={selectedMonthYear}
+          onChange={setSelectedMonthYear}
+          years={availableYears}
+        />
+      )}
 
       {/* Workers inset list (Khatabook/Monzo-inspired) */}
       {loading ? (
