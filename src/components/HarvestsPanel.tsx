@@ -47,6 +47,7 @@ import {
   getMonthDateBounds,
 } from './ui/MonthYearPicker';
 import { Toast } from './ui/Toast';
+import { WorkerPicker } from './ui/WorkerPicker';
 
 type DateRangeFilter = 'today' | 'week' | 'month_year' | 'all' | 'custom';
 type PaidFilter = 'all' | 'unpaid' | 'paid';
@@ -822,18 +823,13 @@ export function HarvestsPanel() {
         <div className="space-y-4">
           <div>
             <label className="field-label">Ayudante / recolector</label>
-            <select
+            <WorkerPicker
+              workers={workers}
               value={workerFilter}
-              onChange={(e) => setWorkerFilter(e.target.value)}
-              className="field-base"
-            >
-              <option value="">Todos</option>
-              {workers.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-            </select>
+              onChange={setWorkerFilter}
+              allowAllLabel="Todos los ayudantes"
+              placeholder="Buscar ayudante..."
+            />
           </div>
 
           {canManageMoney && (
@@ -1075,27 +1071,18 @@ export function HarvestsPanel() {
               </div>
             )}
 
-            <select
+            <WorkerPicker
+              workers={activeWorkers}
               value={workerId}
+              onChange={setWorkerId}
               disabled={isEditingPaid}
-              onChange={(e) => setWorkerId(e.target.value)}
-              required
-              className="field-base"
-            >
-              <option value="">Selecciona una persona...</option>
-              {activeWorkers.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
-              ))}
-              {editingItem &&
-                !activeWorkers.some((w) => w.id === editingItem.worker_id) &&
-                workersMap.get(editingItem.worker_id) && (
-                  <option value={editingItem.worker_id}>
-                    {workersMap.get(editingItem.worker_id)?.name} (inactivo)
-                  </option>
-                )}
-            </select>
+              placeholder="Buscar o seleccionar ayudante..."
+              extraWorker={
+                editingItem
+                  ? (workersMap.get(editingItem.worker_id) ?? null)
+                  : null
+              }
+            />
 
             {activeWorkers.length === 0 && (
               <p className="mt-1.5 text-xs text-amber-700">
