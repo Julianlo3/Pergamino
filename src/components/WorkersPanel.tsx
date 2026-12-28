@@ -63,6 +63,18 @@ type ConfirmAction =
       method: PaymentMethod;
       notes: string | null;
     }
+  | {
+      kind: 'pay_all';
+      items: Array<{
+        worker: Worker;
+        harvestIds: string[];
+        totalAmount: number;
+      }>;
+      totalAmount: number;
+      date: string;
+      method: PaymentMethod;
+      notes: string | null;
+    }
   | { kind: 'revert_payment'; payment: Payment; workerName: string };
 
 export function WorkersPanel() {
@@ -107,6 +119,15 @@ export function WorkersPanel() {
   const [payMethod, setPayMethod] = useState<PaymentMethod>('efectivo');
   const [payNotes, setPayNotes] = useState('');
   const [rateDrafts, setRateDrafts] = useState<Record<string, string>>({});
+
+  // Pago masivo ("Pagar a todos") en sheet
+  const [bulkPayOpen, setBulkPayOpen] = useState(false);
+  const [bulkSelectedWorkerIds, setBulkSelectedWorkerIds] = useState<string[]>(
+    []
+  );
+  const [bulkPayDate, setBulkPayDate] = useState(getBogotaToday());
+  const [bulkPayMethod, setBulkPayMethod] = useState<PaymentMethod>('efectivo');
+  const [bulkPayNotes, setBulkPayNotes] = useState('');
 
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmAction | null>(
     null
@@ -458,6 +479,75 @@ export function WorkersPanel() {
     ).length;
   }, [payingWorkerPending, selectedHarvestIds]);
 
+  // Workers eligible for bulk payment (only unpaid harvests with total > 0).
+  const bulkPayableData = useMemo(() => {
+    const items: Array<{
+      worker: Worker;
+      harvestIds: string[];
+      kilos: number;
+      totalAmount: number;
+      skippedZeroCount: number;
+    }> = [];
+    let skippedZeroTotal = 0;
+
+    for (const w of workers) {
+      const s = statsByWorker.get(w.id);
+      if (!s || s.unpaidHarvests.length === 0) continue;
+
+      const payable = s.unpaidHarvests.filter(
+        (h) => Number(h.total_to_pay ?? 0) > 0
+      );
+      const skipped = s.unpaidHarvests.length - payable.length;
+      skippedZeroTotal += skipped;
+
+      if (payable.length === 0) continue;
+      items.push({
+        worker: w,
+        harvestIds: payable.map((h) => h.id),
+        kilos: payable.reduce((acc, h) => acc + (Number(h.kilos) || 0), 0),
+        totalAmount: payable.reduce(
+          (acc, h) => acc + (Number(h.total_to_pay) || 0),
+          0
+        ),
+        skippedZeroCount: skipped,
+      });
+    }
+
+    const grandTotal = items.reduce((acc, i) => acc + i.totalAmount, 0);
+    return { items, grandTotal, skippedZeroTotal };
+  }, [workers, statsByWorker]);
+
+  const bulkSelectedItems = useMemo(() => {
+    const selectedSet = new Set(bulkSelectedWorkerIds);
+    return bulkPayableData.items.filter((i) => selectedSet.has(i.worker.id));
+  }, [bulkPayableData.items, bulkSelectedWorkerIds]);
+
+  const bulkSelectedTotal = useMemo(
+    () => bulkSelectedItems.reduce((acc, i) => acc + i.totalAmount, 0),
+    [bulkSelectedItems]
+  );
+
+  const openBulkPay = () => {
+    setSelectedWorkerId(null);
+    setEditingWorker(null);
+    setPayingWorkerId(null);
+    setError(null);
+    setFeedback(null);
+    setBulkSelectedWorkerIds(bulkPayableData.items.map((i) => i.worker.id));
+    setBulkPayDate(getBogotaToday());
+    setBulkPayMethod('efectivo');
+    setBulkPayNotes('');
+    setBulkPayOpen(true);
+  };
+
+  const toggleBulkWorker = (workerId: string) => {
+    setBulkSelectedWorkerIds((prev) =>
+      prev.includes(workerId)
+        ? prev.filter((id) => id !== workerId)
+        : [...prev, workerId]
+    );
+  };
+
   const executeConfirm = async () => {
     if (!supabase || !pendingConfirm) return;
     setSaving(true);
@@ -497,6 +587,38 @@ export function WorkersPanel() {
           `Pago de ${formatCOP(pendingConfirm.totalAmount)} registrado a ${pendingConfirm.worker.name}.`
         );
       }
+    } else if (pendingConfirm.kind === 'pay_all') {
+      let okCount = 0;
+      let okTotal = 0;
+      const failedNames: string[] = [];
+
+      for (const entry of pendingConfirm.items) {
+        const { error: rpcErr } = await supabase.rpc('pay_worker_harvests', {
+          p_worker_id: entry.worker.id,
+          p_harvest_ids: entry.harvestIds,
+          p_date: pendingConfirm.date,
+          p_payment_method: pendingConfirm.method,
+          p_notes: pendingConfirm.notes,
+        });
+
+        if (rpcErr) {
+          failedNames.push(entry.worker.name);
+        } else {
+          okCount += 1;
+          okTotal += entry.totalAmount;
+        }
+      }
+
+      if (failedNames.length === 0) {
+        setBulkPayOpen(false);
+        setFeedback(
+          `Listo: ${okCount} ${okCount === 1 ? 'pago' : 'pagos'} por ${formatCOP(okTotal)}.`
+        );
+      } else {
+        setError(
+          `Se registraron ${okCount} pagos, pero fallaron: ${failedNames.join(', ')}.`
+        );
+      }
     } else if (pendingConfirm.kind === 'revert_payment') {
       const { error: rpcErr } = await supabase.rpc('delete_payment_safe', {
         p_payment_id: pendingConfirm.payment.id,
@@ -532,6 +654,13 @@ export function WorkersPanel() {
         danger: false,
       };
     }
+    if (pendingConfirm.kind === 'pay_all') {
+      return {
+        title: 'Confirmar pago a todos',
+        message: `¿Registrar ${pendingConfirm.items.length} ${pendingConfirm.items.length === 1 ? 'pago' : 'pagos'} por un total de ${formatCOP(pendingConfirm.totalAmount)} (${PAYMENT_METHOD_LABELS[pendingConfirm.method]}) el ${formatDateShort(pendingConfirm.date)}?`,
+        danger: false,
+      };
+    }
     return {
       title: 'Anular pago',
       message: `¿Anular el pago de ${formatCOP(pendingConfirm.payment.amount)} a ${pendingConfirm.workerName}? Las entregas volverán a pendiente.`,
@@ -560,7 +689,11 @@ export function WorkersPanel() {
     ? statsByWorker.get(selectedWorker.id)
     : null;
 
-  const anySheetOpen = showAddForm || editingWorker !== null || payingWorker !== null;
+  const anySheetOpen =
+    showAddForm ||
+    editingWorker !== null ||
+    payingWorker !== null ||
+    bulkPayOpen;
 
   return (
     <div className="space-y-4">
@@ -595,6 +728,18 @@ export function WorkersPanel() {
             </p>
           </div>
         </div>
+
+        {bulkPayableData.items.length > 0 && (
+          <button
+            type="button"
+            onClick={openBulkPay}
+            className="tabular-nums mt-3.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[14px] bg-[#173c2d] px-4 py-2.5 text-[13px] font-semibold text-white transition active:scale-[0.99] active:bg-[#102c21]"
+          >
+            <Banknote className="h-4.5 w-4.5" />
+            Pagar a todos ({bulkPayableData.items.length}) ·{' '}
+            {formatCOP(bulkPayableData.grandTotal)}
+          </button>
+        )}
       </section>
 
       {/* Search bar */}
@@ -1177,6 +1322,161 @@ export function WorkersPanel() {
               value={payNotes}
               onChange={(e) => setPayNotes(e.target.value)}
               placeholder="Detalle del pago"
+              className="field-base text-sm"
+            />
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Bulk Pay ("Pagar a todos") Bottom Sheet */}
+      <BottomSheet
+        open={bulkPayOpen}
+        onClose={() => {
+          setBulkPayOpen(false);
+          setError(null);
+        }}
+        title="Pagar a todos"
+        subtitle="Desmarca si a alguien no le pagas hoy"
+        fullHeight
+        footer={
+          <button
+            type="button"
+            disabled={bulkSelectedItems.length === 0 || bulkSelectedTotal <= 0}
+            onClick={() =>
+              setPendingConfirm({
+                kind: 'pay_all',
+                items: bulkSelectedItems.map((i) => ({
+                  worker: i.worker,
+                  harvestIds: i.harvestIds,
+                  totalAmount: i.totalAmount,
+                })),
+                totalAmount: bulkSelectedTotal,
+                date: bulkPayDate || getBogotaToday(),
+                method: bulkPayMethod,
+                notes: bulkPayNotes.trim() || null,
+              })
+            }
+            className="tabular-nums flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-40"
+          >
+            Pagar a {bulkSelectedItems.length} ·{' '}
+            {formatCOP(bulkSelectedTotal)}
+          </button>
+        }
+      >
+        <div className="space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {bulkPayableData.skippedZeroTotal > 0 && (
+            <div className="rounded-2xl bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+              Hay {bulkPayableData.skippedZeroTotal}{' '}
+              {bulkPayableData.skippedZeroTotal === 1
+                ? 'entrega con tarifa $0 que se omitirá.'
+                : 'entregas con tarifa $0 que se omitirán.'}{' '}
+              Puedes fijarlas desde el perfil de cada ayudante.
+            </div>
+          )}
+
+          <div>
+            <div className="mb-2 flex items-center justify-between text-xs">
+              <span className="font-semibold text-[#4f5a53]">
+                Ayudantes seleccionados ({bulkSelectedItems.length}/
+                {bulkPayableData.items.length})
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setBulkSelectedWorkerIds(
+                    bulkSelectedItems.length === bulkPayableData.items.length
+                      ? []
+                      : bulkPayableData.items.map((i) => i.worker.id)
+                  )
+                }
+                className="font-semibold text-[#173c2d]"
+              >
+                {bulkSelectedItems.length === bulkPayableData.items.length
+                  ? 'Ninguno'
+                  : 'Todos'}
+              </button>
+            </div>
+
+            <div className="max-h-60 space-y-1.5 overflow-y-auto rounded-2xl bg-[#f4f5f3] p-2">
+              {bulkPayableData.items.map((item) => {
+                const checked = bulkSelectedWorkerIds.includes(item.worker.id);
+                return (
+                  <label
+                    key={item.worker.id}
+                    className="flex min-h-[56px] cursor-pointer items-center justify-between gap-2.5 rounded-xl bg-white px-3 py-2 text-xs"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleBulkWorker(item.worker.id)}
+                        className="h-4.5 w-4.5 shrink-0 accent-[#173c2d]"
+                      />
+                      <AvatarInitials
+                        name={item.worker.name}
+                        size="sm"
+                        muted={!item.worker.active}
+                      />
+                      <span className="min-w-0">
+                        <span className="block truncate text-[13px] font-semibold text-[#111814]">
+                          {item.worker.name}
+                        </span>
+                        <span className="tabular-nums block text-[11px] text-[#69746d]">
+                          {item.harvestIds.length}{' '}
+                          {item.harvestIds.length === 1
+                            ? 'entrega'
+                            : 'entregas'}{' '}
+                          · {formatKilos(item.kilos)}
+                        </span>
+                      </span>
+                    </span>
+                    <span className="tabular-nums shrink-0 text-sm font-bold text-[#111814]">
+                      {formatCOP(item.totalAmount)}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="field-label">Fecha de pago (para todos)</label>
+            <input
+              type="date"
+              value={bulkPayDate}
+              onChange={(e) => setBulkPayDate(e.target.value)}
+              className="field-base text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Medio de pago</label>
+            <SegmentedControl
+              size="sm"
+              options={[
+                { value: 'efectivo', label: 'Efectivo' },
+                { value: 'transferencia', label: 'Transferencia' },
+                { value: 'otro', label: 'Otro' },
+              ]}
+              value={bulkPayMethod}
+              onChange={(val) => setBulkPayMethod(val as PaymentMethod)}
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Notas (opcional)</label>
+            <input
+              type="text"
+              value={bulkPayNotes}
+              onChange={(e) => setBulkPayNotes(e.target.value)}
+              placeholder="Ej. Pago semanal del sábado"
               className="field-base text-sm"
             />
           </div>
