@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
+  ChevronRight,
   Download,
+  FileSpreadsheet,
   RefreshCw,
-  ShieldCheck,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -24,6 +25,8 @@ import {
   type Sale,
   type Worker,
 } from '../types/database';
+import { BottomSheet } from './ui/BottomSheet';
+import { FilterChips } from './ui/FilterChips';
 
 type PeriodPreset = 'this_month' | '30d' | '6m' | 'all' | 'custom';
 
@@ -61,6 +64,7 @@ export function FinancePanel() {
   const [period, setPeriod] = useState<PeriodPreset>('this_month');
   const [customStart, setCustomStart] = useState(getMonthStartBogota());
   const [customEnd, setCustomEnd] = useState(todayStr);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const [summary, setSummary] = useState<OwnerFinancialSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -100,7 +104,7 @@ export function FinancePanel() {
     );
 
     if (rpcErr) {
-      setError(`No se pudo cargar el tablero financiero: ${rpcErr.message}`);
+      setError(`No se pudo cargar finanzas: ${rpcErr.message}`);
       setSummary(null);
     } else {
       setSummary(data as OwnerFinancialSummary);
@@ -128,14 +132,42 @@ export function FinancePanel() {
     if (kind === 'completo') {
       const rows: Array<Array<string | number>> = [
         ['Indicador', 'Valor', 'Detalle'],
-        ['Ingresos por ventas', summary.sales_total, `${summary.sales_count} ventas / ${summary.sales_kilos} kg`],
-        ['Gastos operativos', summary.expenses_total, `${summary.expenses_count} registros`],
-        ['Pagos a recolectores', summary.payments_total, `${summary.payments_count} pagos`],
+        [
+          'Ingresos por ventas',
+          summary.sales_total,
+          `${summary.sales_count} ventas / ${summary.sales_kilos} kg`,
+        ],
+        [
+          'Gastos operativos',
+          summary.expenses_total,
+          `${summary.expenses_count} registros`,
+        ],
+        [
+          'Pagos a recolectores',
+          summary.payments_total,
+          `${summary.payments_count} pagos`,
+        ],
         ['Ganancia neta (caja)', summary.net_profit, 'Ventas - Gastos - Pagos'],
-        ['Pendiente por pagar a recolectores', summary.unpaid_total, `${summary.unpaid_kilos} kg pendientes`],
-        ['Kilos recogidos', summary.harvested_kilos, `Devengado recolección: ${summary.harvested_total}`],
-        ['Precio promedio venta / kg', summary.avg_sale_price_per_kilo, 'COP / kg'],
-        ['Costo operativo + nómina / kg recogido', summary.cost_per_harvested_kilo, 'COP / kg'],
+        [
+          'Pendiente por pagar a recolectores',
+          summary.unpaid_total,
+          `${summary.unpaid_kilos} kg pendientes`,
+        ],
+        [
+          'Kilos recogidos',
+          summary.harvested_kilos,
+          `Devengado recolección: ${summary.harvested_total}`,
+        ],
+        [
+          'Precio promedio venta / kg',
+          summary.avg_sale_price_per_kilo,
+          'COP / kg',
+        ],
+        [
+          'Costo operativo + nómina / kg recogido',
+          summary.cost_per_harvested_kilo,
+          'COP / kg',
+        ],
         ['', '', ''],
         ['--- Gastos por categoría ---', 'Monto', 'Registros'],
         ...summary.expenses_by_category.map((c) => [
@@ -153,6 +185,7 @@ export function FinancePanel() {
         rows
       );
       setExporting(false);
+      setExportOpen(false);
       return;
     }
 
@@ -198,13 +231,16 @@ export function FinancePanel() {
         ],
         rows
       );
+      setExportOpen(false);
       return;
     }
 
     if (kind === 'gastos') {
       let query = supabase
         .from('expenses')
-        .select('date, category_name, description, amount, payment_method, notes')
+        .select(
+          'date, category_name, description, amount, payment_method, notes'
+        )
         .order('date', { ascending: false });
       if (dateRange.start) query = query.gte('date', dateRange.start);
       if (dateRange.end) query = query.lte('date', dateRange.end);
@@ -228,10 +264,10 @@ export function FinancePanel() {
         ['Fecha', 'Categoría', 'Descripción', 'Valor', 'Medio Pago', 'Notas'],
         rows
       );
+      setExportOpen(false);
       return;
     }
 
-    // pagos
     let payQuery = supabase
       .from('payments')
       .select('date, worker_id, amount, payment_method, notes')
@@ -267,6 +303,7 @@ export function FinancePanel() {
       ['Fecha Pago', 'Recolector', 'Monto', 'Medio Pago', 'Notas'],
       rows
     );
+    setExportOpen(false);
   };
 
   const maxMonthlyValue = useMemo(() => {
@@ -288,199 +325,189 @@ export function FinancePanel() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="flex items-center gap-1.5 text-lg font-bold text-stone-900">
-            <ShieldCheck className="h-5 w-5 text-[#1b4332]" />
-            Finanzas del Dueño
-          </h1>
-          <p className="text-xs text-stone-600">
-            Tablero protegido en servidor · Exclusivo Admin.
-          </p>
+      {/* Period filter + export + refresh */}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <FilterChips
+            options={[
+              { value: 'this_month', label: 'Este mes' },
+              { value: '30d', label: '30 días' },
+              { value: '6m', label: '6 meses' },
+              { value: 'all', label: 'Todo' },
+              { value: 'custom', label: 'Rango' },
+            ]}
+            value={period}
+            onChange={setPeriod}
+          />
         </div>
+
+        <button
+          type="button"
+          onClick={() => setExportOpen(true)}
+          disabled={!summary}
+          aria-label="Exportar CSV"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-40"
+        >
+          <Download className="h-4 w-4" />
+        </button>
 
         <button
           type="button"
           onClick={() => void fetchSummary()}
           disabled={loading}
-          className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 active:bg-stone-100"
+          aria-label="Actualizar"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          Actualizar
         </button>
       </div>
 
-      {/* Selector de periodo */}
-      <section className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ['this_month', 'Este mes'],
-              ['30d', '30 días'],
-              ['6m', '6 meses'],
-              ['all', 'Histórico'],
-              ['custom', 'Rango'],
-            ] as [PeriodPreset, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setPeriod(key)}
-              className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-semibold transition ${
-                period === key
-                  ? 'bg-[#1b4332] text-white'
-                  : 'bg-stone-100 text-stone-700'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {period === 'custom' && (
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-stone-600">
-                Desde
-              </label>
-              <input
-                type="date"
-                value={customStart}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="min-h-[40px] w-full rounded-xl border border-stone-300 px-2.5 py-1 text-xs"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-stone-600">
-                Hasta
-              </label>
-              <input
-                type="date"
-                value={customEnd}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="min-h-[40px] w-full rounded-xl border border-stone-300 px-2.5 py-1 text-xs"
-              />
-            </div>
+      {period === 'custom' && (
+        <div className="grid grid-cols-2 gap-2.5 rounded-2xl bg-white p-3.5 shadow-[0_1px_2px_rgba(17,24,20,0.04)]">
+          <div>
+            <label className="field-label">Desde</label>
+            <input
+              type="date"
+              value={customStart}
+              onChange={(e) => setCustomStart(e.target.value)}
+              className="field-base min-h-[42px] text-xs"
+            />
           </div>
-        )}
-      </section>
+          <div>
+            <label className="field-label">Hasta</label>
+            <input
+              type="date"
+              value={customEnd}
+              onChange={(e) => setCustomEnd(e.target.value)}
+              className="field-base min-h-[42px] text-xs"
+            />
+          </div>
+        </div>
+      )}
 
       {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
           <span>{error}</span>
         </div>
       )}
 
       {loading || !summary ? (
-        <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Calculando balances financieros...
+        <div className="space-y-3">
+          <div className="h-32 animate-pulse rounded-[24px] bg-[#dfe4df]" />
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="h-24 animate-pulse rounded-[20px] bg-white" />
+            <div className="h-24 animate-pulse rounded-[20px] bg-white" />
+            <div className="h-20 animate-pulse rounded-[20px] bg-white" />
+            <div className="h-20 animate-pulse rounded-[20px] bg-white" />
+          </div>
         </div>
       ) : (
         <>
-          {/* Tarjeta principal: Ganancia Neta */}
+          {/* Single Hero Balance Card — the one anchor in the app */}
           <section
-            className={`rounded-2xl p-5 text-white shadow-xs ${
-              summary.net_profit >= 0 ? 'bg-[#1b4332]' : 'bg-rose-900'
+            className={`rounded-[24px] p-5 text-white shadow-[0_10px_28px_rgba(23,60,45,0.16)] ${
+              summary.net_profit >= 0 ? 'bg-[#173c2d]' : 'bg-[#6e1c2e]'
             }`}
           >
             <div className="flex items-center justify-between">
-              <p className="text-xs font-medium text-white/80">
-                Ganancia neta (Ingresos − Gastos − Pagos)
+              <p className="text-xs font-medium text-white/75">
+                Balance neto de la finca
               </p>
               {summary.net_profit >= 0 ? (
-                <TrendingUp className="h-5 w-5 text-[#b7e4c7]" />
+                <TrendingUp className="h-4.5 w-4.5 text-[#86e3b3]" />
               ) : (
-                <TrendingDown className="h-5 w-5 text-rose-200" />
+                <TrendingDown className="h-4.5 w-4.5 text-rose-200" />
               )}
             </div>
 
-            <p className="mt-1.5 text-3xl font-extrabold tracking-tight">
+            <p className="tabular-nums mt-2 text-[34px] font-extrabold leading-none tracking-[-0.03em]">
               {formatCOP(summary.net_profit)}
             </p>
 
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-white/90">
+            <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
               {profitMarginPct !== null && (
-                <span className="rounded-full bg-black/20 px-2.5 py-0.5 font-semibold">
-                  Margen: {profitMarginPct}%
+                <span className="tabular-nums rounded-full bg-white/12 px-2.5 py-1 font-semibold text-white">
+                  Margen {profitMarginPct}%
                 </span>
               )}
               {summary.unpaid_total > 0 && (
-                <span className="rounded-full bg-amber-400/25 px-2.5 py-0.5 font-semibold text-amber-100">
-                  Pendiente recolección: {formatCOP(summary.unpaid_total)}
+                <span className="tabular-nums rounded-full bg-amber-300/20 px-2.5 py-1 font-semibold text-amber-100">
+                  Por pagar {formatCOP(summary.unpaid_total)}
                 </span>
               )}
             </div>
           </section>
 
-          {/* KPIs principales */}
+          {/* 2x2 clean KPIs */}
           <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] font-medium text-stone-500">
-                Ingresos por ventas
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-emerald-700">
+            <div className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+              <p className="text-xs font-medium text-[#5a655e]">Ingresos</p>
+              <p className="tabular-nums mt-1.5 text-[19px] font-extrabold leading-tight tracking-[-0.02em] text-[#0f6a44]">
                 {formatCOP(summary.sales_total)}
               </p>
-              <p className="mt-0.5 text-[11px] text-stone-500">
+              <p className="tabular-nums mt-1 text-[11px] text-[#7c8780]">
                 {formatKilos(summary.sales_kilos)} · {summary.sales_count}{' '}
                 {summary.sales_count === 1 ? 'venta' : 'ventas'}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] font-medium text-stone-500">
-                Salidas totales
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-rose-700">
+            <div className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+              <p className="text-xs font-medium text-[#5a655e]">Salidas</p>
+              <p className="tabular-nums mt-1.5 text-[19px] font-extrabold leading-tight tracking-[-0.02em] text-[#111814]">
                 {formatCOP(totalOutflows)}
               </p>
-              <p className="mt-0.5 text-[11px] text-stone-500">
-                Gastos {formatCOP(summary.expenses_total)} + Nómina{' '}
-                {formatCOP(summary.payments_total)}
+              <p className="tabular-nums mt-1 truncate text-[11px] text-[#7c8780]">
+                Gastos {formatCOP(summary.expenses_total)}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] font-medium text-stone-500">
-                Precio promedio venta
+            <div className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+              <p className="text-xs font-medium text-[#5a655e]">
+                Venta promedio
               </p>
-              <p className="mt-1 text-lg font-extrabold text-stone-900">
+              <p className="tabular-nums mt-1.5 text-[18px] font-extrabold leading-tight text-[#111814]">
                 {formatCOP(summary.avg_sale_price_per_kilo)}
-                <span className="text-xs font-medium text-stone-500">/kg</span>
-              </p>
-              <p className="mt-0.5 text-[11px] text-stone-500">
-                Vendido: {formatKilos(summary.sales_kilos)}
+                <span className="text-xs font-medium text-[#7c8780]">/kg</span>
               </p>
             </div>
 
-            <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-              <p className="text-[11px] font-medium text-stone-500">
-                Costo / kg recogido
+            <div className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+              <p className="text-xs font-medium text-[#5a655e]">
+                Costo recogida
               </p>
-              <p className="mt-1 text-lg font-extrabold text-stone-900">
+              <p className="tabular-nums mt-1.5 text-[18px] font-extrabold leading-tight text-[#111814]">
                 {formatCOP(summary.cost_per_harvested_kilo)}
-                <span className="text-xs font-medium text-stone-500">/kg</span>
-              </p>
-              <p className="mt-0.5 text-[11px] text-stone-500">
-                Recogido: {formatKilos(summary.harvested_kilos)}
+                <span className="text-xs font-medium text-[#7c8780]">/kg</span>
               </p>
             </div>
           </div>
 
-          {/* Gráfica mensual simple */}
-          <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-            <h2 className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
-              <BarChart3 className="h-4 w-4 text-[#1b4332]" />
-              Ingresos vs Salidas por mes
-            </h2>
+          {/* Monthly trend */}
+          <section className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+            <div className="flex items-center justify-between">
+              <h2 className="flex items-center gap-1.5 text-[15px] font-bold text-[#111814]">
+                <BarChart3 className="h-4 w-4 text-[#173c2d]" />
+                Movimiento mensual
+              </h2>
+              <div className="flex items-center gap-2.5 text-[11px] font-medium text-[#69746d]">
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#173c2d]" />
+                  Ventas
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-[#c67c3b]" />
+                  Salidas
+                </span>
+              </div>
+            </div>
 
             {summary.monthly_series.length === 0 ? (
-              <p className="mt-3 text-xs text-stone-500">
-                Sin movimientos registrados en el periodo.
+              <p className="mt-4 text-xs text-[#7c8780]">
+                Sin movimientos en este periodo.
               </p>
             ) : (
-              <div className="mt-3 space-y-3">
+              <div className="mt-4 space-y-4">
                 {summary.monthly_series.map((m) => {
                   const outflows = Number(m.expenses) + Number(m.payments);
                   const incPct = Math.round(
@@ -489,47 +516,46 @@ export function FinancePanel() {
                   const outPct = Math.round((outflows / maxMonthlyValue) * 100);
 
                   return (
-                    <div key={m.month} className="space-y-1 text-xs">
-                      <div className="flex items-center justify-between font-semibold">
-                        <span className="text-stone-800">
+                    <div key={m.month} className="space-y-1.5">
+                      <div className="flex items-baseline justify-between text-xs">
+                        <span className="font-semibold text-[#111814]">
                           {formatMonthLabel(m.month)}
                         </span>
                         <span
-                          className={
-                            m.net >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                          }
+                          className={`tabular-nums font-bold ${
+                            m.net >= 0 ? 'text-[#0f6a44]' : 'text-[#be123c]'
+                          }`}
                         >
-                          Neto: {formatCOP(m.net)}
+                          {m.net >= 0 ? '+' : ''}
+                          {formatCOP(m.net)}
                         </span>
                       </div>
 
                       <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="w-14 text-[10px] text-stone-500">
-                            Ventas
-                          </span>
-                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-stone-100">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#eff1ee]">
                             <div
-                              className="h-full rounded-full bg-[#1b4332]"
-                              style={{ width: `${Math.max(incPct, 2)}%` }}
+                              className="h-full rounded-full bg-[#173c2d]"
+                              style={{
+                                width: `${Number(m.income) > 0 ? Math.max(incPct, 3) : 0}%`,
+                              }}
                             />
                           </div>
-                          <span className="w-20 text-right text-[11px] font-semibold text-stone-700">
+                          <span className="tabular-nums w-20 text-right text-[11px] font-medium text-[#5a655e]">
                             {formatCOP(m.income)}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <span className="w-14 text-[10px] text-stone-500">
-                            Salidas
-                          </span>
-                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-stone-100">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#eff1ee]">
                             <div
-                              className="h-full rounded-full bg-amber-600"
-                              style={{ width: `${Math.max(outPct, 2)}%` }}
+                              className="h-full rounded-full bg-[#c67c3b]"
+                              style={{
+                                width: `${outflows > 0 ? Math.max(outPct, 3) : 0}%`,
+                              }}
                             />
                           </div>
-                          <span className="w-20 text-right text-[11px] font-semibold text-stone-700">
+                          <span className="tabular-nums w-20 text-right text-[11px] font-medium text-[#5a655e]">
                             {formatCOP(outflows)}
                           </span>
                         </div>
@@ -541,36 +567,40 @@ export function FinancePanel() {
             )}
           </section>
 
-          {/* Gastos por categoría */}
-          <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-            <h2 className="text-sm font-bold text-stone-900">
+          {/* Expenses by category */}
+          <section className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+            <h2 className="text-[15px] font-bold text-[#111814]">
               Gastos por categoría
             </h2>
 
             {summary.expenses_by_category.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-500">
-                Sin gastos registrados en el periodo.
+              <p className="mt-3 text-xs text-[#7c8780]">
+                Sin gastos en este periodo.
               </p>
             ) : (
-              <div className="mt-3 space-y-2.5">
+              <div className="mt-3.5 space-y-3">
                 {summary.expenses_by_category.map((cat) => {
                   const pct =
                     summary.expenses_total > 0
                       ? Math.round((cat.total / summary.expenses_total) * 100)
                       : 0;
                   return (
-                    <div key={cat.category_name} className="space-y-1 text-xs">
-                      <div className="flex justify-between font-semibold">
-                        <span className="text-stone-800">
-                          {cat.category_name} ({cat.count})
+                    <div key={cat.category_name} className="space-y-1.5 text-xs">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="truncate font-semibold text-[#111814]">
+                          {cat.category_name}
+                          <span className="ml-1 font-normal text-[#7c8780]">
+                            ({cat.count})
+                          </span>
                         </span>
-                        <span className="text-stone-900">
-                          {formatCOP(cat.total)} · {pct}%
+                        <span className="tabular-nums shrink-0 font-semibold text-[#111814]">
+                          {formatCOP(cat.total)}
+                          <span className="ml-1.5 text-[#7c8780]">{pct}%</span>
                         </span>
                       </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-stone-100">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eff1ee]">
                         <div
-                          className="h-full rounded-full bg-amber-600"
+                          className="h-full rounded-full bg-[#c67c3b]"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -581,33 +611,35 @@ export function FinancePanel() {
             )}
           </section>
 
-          {/* Ventas por tipo de café */}
-          <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-            <h2 className="text-sm font-bold text-stone-900">
-              Ventas por tipo de café
-            </h2>
+          {/* Sales by coffee type */}
+          <section className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+            <div className="px-4 pt-4 pb-2">
+              <h2 className="text-[15px] font-bold text-[#111814]">
+                Ventas por tipo de café
+              </h2>
+            </div>
 
             {summary.sales_by_type.length === 0 ? (
-              <p className="mt-2 text-xs text-stone-500">
-                Sin ventas registradas en el periodo.
+              <p className="px-4 pb-4 text-xs text-[#7c8780]">
+                Sin ventas en este periodo.
               </p>
             ) : (
-              <div className="mt-3 space-y-2">
+              <div className="divide-y divide-[#f0f2ef]">
                 {summary.sales_by_type.map((s) => (
                   <div
                     key={s.coffee_type}
-                    className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2 text-xs"
+                    className="flex items-center justify-between px-4 py-3 text-sm"
                   >
                     <div>
-                      <p className="font-bold text-stone-900">
+                      <p className="font-semibold text-[#111814]">
                         {s.coffee_type}
                       </p>
-                      <p className="text-[11px] text-stone-500">
+                      <p className="tabular-nums text-xs text-[#69746d]">
                         {formatKilos(s.kilos)} · {s.count}{' '}
                         {s.count === 1 ? 'venta' : 'ventas'}
                       </p>
                     </div>
-                    <span className="font-extrabold text-[#1b4332]">
+                    <span className="tabular-nums font-bold text-[#0f6a44]">
                       {formatCOP(s.total)}
                     </span>
                   </div>
@@ -615,57 +647,44 @@ export function FinancePanel() {
               </div>
             )}
           </section>
-
-          {/* Exportación Excel / CSV */}
-          <section className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-            <div>
-              <h2 className="text-sm font-bold text-stone-900">
-                Exportar a Excel / CSV
-              </h2>
-              <p className="text-xs text-stone-500">
-                Descarga los datos del periodo seleccionado para auditar a mano.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={() => void handleExportCsv('completo')}
-              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1b4332] px-4 py-2 text-xs font-bold text-white active:bg-[#143326] disabled:opacity-50"
-            >
-              <Download className="h-4 w-4" />
-              Descargar resumen financiero (.csv)
-            </button>
-
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void handleExportCsv('ventas')}
-                className="min-h-[42px] rounded-xl border border-stone-300 bg-stone-50 px-2 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-              >
-                Ventas
-              </button>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void handleExportCsv('gastos')}
-                className="min-h-[42px] rounded-xl border border-stone-300 bg-stone-50 px-2 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-              >
-                Gastos
-              </button>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void handleExportCsv('pagos')}
-                className="min-h-[42px] rounded-xl border border-stone-300 bg-stone-50 px-2 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-              >
-                Pagos
-              </button>
-            </div>
-          </section>
         </>
       )}
+
+      {/* Export Bottom Sheet */}
+      <BottomSheet
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title="Exportar datos"
+        subtitle="Archivos CSV compatibles con Excel"
+      >
+        <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9]">
+          {(
+            [
+              ['completo', 'Resumen financiero', 'Totales, categorías y ventas'],
+              ['ventas', 'Detalle de ventas', 'Comprador, kilos y precios'],
+              ['gastos', 'Detalle de gastos', 'Categoría, monto y medio'],
+              ['pagos', 'Pagos a ayudantes', 'Fechas, montos y medios'],
+            ] as const
+          ).map(([kind, title, desc]) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleExportCsv(kind)}
+              className="flex min-h-[62px] w-full items-center gap-3.5 px-4 py-3 text-left transition active:bg-[#eceee9] disabled:opacity-50"
+            >
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#173c2d] shadow-[0_1px_2px_rgba(17,24,20,0.06)]">
+                <FileSpreadsheet className="h-5 w-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-[#111814]">{title}</p>
+                <p className="text-xs text-[#69746d]">{desc}</p>
+              </div>
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#9aa39d]" />
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
     </div>
   );
 }

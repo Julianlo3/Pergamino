@@ -586,49 +586,6 @@ export function ExpensesPanel() {
         </div>
       </BottomSheet>
 
-      {/* Categories manager sheet */}
-      <BottomSheet
-        open={showCatManager && canManageCategories}
-        onClose={() => setShowCatManager(false)}
-        title="Etiquetas de gastos"
-        subtitle="Toca una etiqueta para activarla o desactivarla"
-      >
-        <div className="space-y-4">
-          <form onSubmit={handleAddCategory} className="flex gap-2">
-            <input
-              type="text"
-              value={newCategoryName}
-              onChange={(e) => setNewCategoryName(e.target.value)}
-              placeholder="Ej. Herramientas, Empaques..."
-              className="field-base flex-1 text-sm"
-            />
-            <button
-              type="submit"
-              className="min-h-[48px] shrink-0 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
-            >
-              Agregar
-            </button>
-          </form>
-
-          <div className="flex flex-wrap gap-2">
-            {categories.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => void handleToggleCategory(c)}
-                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition active:scale-95 ${
-                  c.active
-                    ? 'bg-[#e6efe9] text-[#173c2d]'
-                    : 'bg-[#f1f3f0] text-[#8d9791] line-through'
-                }`}
-              >
-                {c.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      </BottomSheet>
-
       {/* Detail sheet */}
       <BottomSheet
         open={detailItem !== null}
@@ -827,6 +784,49 @@ export function ExpensesPanel() {
             />
           </div>
         </form>
+      </BottomSheet>
+
+      {/* Categories manager sheet (rendered after form so it stacks above it) */}
+      <BottomSheet
+        open={showCatManager && canManageCategories}
+        onClose={() => setShowCatManager(false)}
+        title="Etiquetas de gastos"
+        subtitle="Toca una etiqueta para activarla o desactivarla"
+      >
+        <div className="space-y-4">
+          <form onSubmit={handleAddCategory} className="flex gap-2">
+            <input
+              type="text"
+              value={newCategoryName}
+              onChange={(e) => setNewCategoryName(e.target.value)}
+              placeholder="Ej. Herramientas, Empaques..."
+              className="field-base flex-1 text-sm"
+            />
+            <button
+              type="submit"
+              className="min-h-[48px] shrink-0 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
+            >
+              Agregar
+            </button>
+          </form>
+
+          <div className="flex flex-wrap gap-2">
+            {categories.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => void handleToggleCategory(c)}
+                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition active:scale-95 ${
+                  c.active
+                    ? 'bg-[#e6efe9] text-[#173c2d]'
+                    : 'bg-[#f1f3f0] text-[#8d9791] line-through'
+                }`}
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        </div>
       </BottomSheet>
 
       <Toast

@@ -33,7 +33,7 @@ export function Toast({
           ? 'bg-[#2b1016] text-rose-100'
           : 'bg-[#111814] text-[#f4f5f3]'
       }`}
-      style={{ bottom: 'calc(5.25rem + env(safe-area-inset-bottom))' }}
+      style={{ top: 'calc(4.1rem + env(safe-area-inset-top))' }}
     >
       {isError ? (
         <AlertCircle className="h-4.5 w-4.5 shrink-0 text-rose-400" />
