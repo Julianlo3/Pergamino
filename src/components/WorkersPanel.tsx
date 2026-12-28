@@ -616,6 +616,7 @@ export function WorkersPanel() {
           {filteredWorkers.map((worker) => {
             const s = statsByWorker.get(worker.id);
             const periodKilos = s?.periodKilos ?? 0;
+            const periodDeliveries = s?.periodDeliveries ?? 0;
             const unpaidAmount = s?.unpaidAmount ?? 0;
             const unpaidKilos = s?.unpaidKilos ?? 0;
 
@@ -647,8 +648,9 @@ export function WorkersPanel() {
                     )}
                   </div>
                   <p className="tabular-nums mt-0.5 truncate text-xs text-[#69746d]">
-                    {formatKilos(periodKilos)}
-                    {s?.lastDate ? ` · Últ. ${formatDateShort(s.lastDate)}` : ''}
+                    {formatKilos(periodKilos)} · {periodDeliveries}{' '}
+                    {periodDeliveries === 1 ? 'vez' : 'veces'}
+                    {s?.lastDate ? ` · ${formatDateShort(s.lastDate)}` : ''}
                   </p>
                 </div>
 

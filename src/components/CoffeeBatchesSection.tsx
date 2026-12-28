@@ -2,7 +2,9 @@ import { useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowRightLeft,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Edit3,
   History,
   Layers,
@@ -10,6 +12,11 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
+import {
+  getAllowedNextPhases,
+  getCoffeePhaseInfo,
+  validatePhaseTransition,
+} from '../lib/coffeePhases';
 import { supabase } from '../lib/supabase';
 import {
   formatDateShort,
@@ -40,6 +47,22 @@ interface CoffeeBatchesSectionProps {
   unassignedHarvests: Harvest[];
   loading: boolean;
   onRefresh: () => Promise<void>;
+}
+
+interface TandaFamily {
+  root: CoffeeBatch;
+  lotName: string | null;
+  totalAvailable: number;
+  allBatches: CoffeeBatch[];
+  activeBatches: CoffeeBatch[];
+  emptyBatches: CoffeeBatch[];
+  phaseFlow: Array<{
+    key: string;
+    label: string;
+    phaseNumber: number | null;
+    rank: number;
+    available: number;
+  }>;
 }
 
 type ConfirmState =
@@ -81,6 +104,9 @@ export function CoffeeBatchesSection({
   const [showOnlyAvailable, setShowOnlyAvailable] = useState<'avail' | 'all'>(
     'avail'
   );
+  const [expandedEmptyFamilies, setExpandedEmptyFamilies] = useState<
+    Record<string, boolean>
+  >({});
   const [showTypeManager, setShowTypeManager] = useState(false);
   const [newTypeName, setNewTypeName] = useState('');
 
@@ -105,7 +131,7 @@ export function CoffeeBatchesSection({
     null
   );
   const [trCode, setTrCode] = useState('');
-  const [trType, setTrType] = useState('Pergamino Seco');
+  const [trType, setTrType] = useState('Despulpado / Lavado');
   const [showTrCustomType, setShowTrCustomType] = useState(false);
   const [trInputKilos, setTrInputKilos] = useState('');
   const [trOutputKilos, setTrOutputKilos] = useState('');
@@ -140,6 +166,126 @@ export function CoffeeBatchesSection({
     ? (batchesMap.get(detailBatchId) ?? null)
     : null;
 
+  const findRootBatch = useMemo(() => {
+    return (batch: CoffeeBatch): CoffeeBatch => {
+      let current = batch;
+      const visited = new Set<string>([current.id]);
+      while (current.source_batch_id) {
+        const parent = batchesMap.get(current.source_batch_id);
+        if (!parent || visited.has(parent.id)) break;
+        visited.add(parent.id);
+        current = parent;
+      }
+      return current;
+    };
+  }, [batchesMap]);
+
+  const sortBatchesByPhase = useMemo(() => {
+    return (list: CoffeeBatch[]) =>
+      [...list].sort((a, b) => {
+        const pa = getCoffeePhaseInfo(a.coffee_type, coffeeTypes);
+        const pb = getCoffeePhaseInfo(b.coffee_type, coffeeTypes);
+        return (
+          pa.rank - pb.rank ||
+          a.process_date.localeCompare(b.process_date) ||
+          a.created_at.localeCompare(b.created_at)
+        );
+      });
+  }, [coffeeTypes]);
+
+  // Group batches into Tanda families ordered by latest activity and internal phase order.
+  const tandaFamilies = useMemo<TandaFamily[]>(() => {
+    const groups = new Map<string, { root: CoffeeBatch; items: CoffeeBatch[] }>();
+
+    for (const batch of batches) {
+      const root = findRootBatch(batch);
+      const existing = groups.get(root.id);
+      if (existing) {
+        existing.items.push(batch);
+      } else {
+        groups.set(root.id, { root, items: [batch] });
+      }
+    }
+
+    const families: TandaFamily[] = [];
+    for (const { root, items } of groups.values()) {
+      const sorted = sortBatchesByPhase(items);
+      const activeBatches = sorted.filter(
+        (b) => Number(b.available_kilos) > 0
+      );
+      const emptyBatches = sorted.filter(
+        (b) => Number(b.available_kilos) <= 0
+      );
+      const totalAvailable = sorted.reduce(
+        (acc, b) => acc + (Number(b.available_kilos) || 0),
+        0
+      );
+
+      // Compact unique phase flow summary for the card header
+      const flowMap = new Map<
+        string,
+        {
+          key: string;
+          label: string;
+          phaseNumber: number | null;
+          rank: number;
+          available: number;
+        }
+      >();
+      for (const b of sorted) {
+        const info = getCoffeePhaseInfo(b.coffee_type, coffeeTypes);
+        const key = `${info.rank}-${b.coffee_type.trim().toLowerCase()}`;
+        const prev = flowMap.get(key);
+        if (prev) {
+          prev.available += Number(b.available_kilos) || 0;
+        } else {
+          flowMap.set(key, {
+            key,
+            label: b.coffee_type,
+            phaseNumber: info.phaseNumber,
+            rank: info.rank,
+            available: Number(b.available_kilos) || 0,
+          });
+        }
+      }
+
+      const phaseFlow = Array.from(flowMap.values()).sort(
+        (a, b) => a.rank - b.rank || a.label.localeCompare(b.label, 'es')
+      );
+
+      families.push({
+        root,
+        lotName: root.lot_id ? (lotsMap.get(root.lot_id)?.name ?? null) : null,
+        totalAvailable,
+        allBatches: sorted,
+        activeBatches,
+        emptyBatches,
+        phaseFlow,
+      });
+    }
+
+    // Most recently updated/started family first
+    return families.sort((a, b) => {
+      const latestA = a.allBatches.reduce(
+        (max, item) => (item.process_date > max ? item.process_date : max),
+        a.root.process_date
+      );
+      const latestB = b.allBatches.reduce(
+        (max, item) => (item.process_date > max ? item.process_date : max),
+        b.root.process_date
+      );
+      return (
+        latestB.localeCompare(latestA) ||
+        b.root.created_at.localeCompare(a.root.created_at)
+      );
+    });
+  }, [batches, findRootBatch, sortBatchesByPhase, coffeeTypes, lotsMap]);
+
+  const visibleFamilies = useMemo(() => {
+    if (showOnlyAvailable === 'all') return tandaFamilies;
+    return tandaFamilies.filter((f) => f.totalAvailable > 0);
+  }, [tandaFamilies, showOnlyAvailable]);
+
   const childrenByParent = useMemo(() => {
     const map = new Map<string, CoffeeBatch[]>();
     for (const b of batches) {
@@ -148,30 +294,18 @@ export function CoffeeBatchesSection({
       list.push(b);
       map.set(b.source_batch_id, list);
     }
-    for (const list of map.values()) {
-      list.sort(
-        (a, b) =>
-          a.process_date.localeCompare(b.process_date) ||
-          a.created_at.localeCompare(b.created_at)
-      );
+    for (const [key, list] of map.entries()) {
+      map.set(key, sortBatchesByPhase(list));
     }
     return map;
-  }, [batches]);
+  }, [batches, sortBatchesByPhase]);
 
   const getBatchTimeline = useMemo(() => {
     return (batchId: string) => {
       const start = batchesMap.get(batchId);
       if (!start) return [];
 
-      let root = start;
-      const upVisited = new Set<string>([root.id]);
-      while (root.source_batch_id) {
-        const parent = batchesMap.get(root.source_batch_id);
-        if (!parent || upVisited.has(parent.id)) break;
-        upVisited.add(parent.id);
-        root = parent;
-      }
-
+      const root = findRootBatch(start);
       const nodes: Array<{
         batch: CoffeeBatch;
         yieldPct: number | null;
@@ -201,11 +335,26 @@ export function CoffeeBatchesSection({
 
       return nodes;
     };
-  }, [batchesMap, childrenByParent]);
+  }, [batchesMap, findRootBatch, childrenByParent]);
 
   const activeTypeNames = useMemo(() => {
     const list = coffeeTypes.filter((t) => t.active).map((t) => t.name);
-    return list.length > 0 ? list : ['Cereza', 'Pergamino Seco', 'Molido'];
+    const base =
+      list.length > 0
+        ? list
+        : [
+            'Cereza',
+            'Despulpado / Lavado',
+            'Pergamino Seco',
+            'Trillado / Excelso',
+            'Tostado',
+            'Molido',
+          ];
+    return [...base].sort((a, b) => {
+      const pa = getCoffeePhaseInfo(a, coffeeTypes);
+      const pb = getCoffeePhaseInfo(b, coffeeTypes);
+      return pa.rank - pb.rank || a.localeCompare(b, 'es');
+    });
   }, [coffeeTypes]);
 
   const generalInventory = useMemo(() => {
@@ -219,19 +368,18 @@ export function CoffeeBatchesSection({
       byType.set(batch.coffee_type, (byType.get(batch.coffee_type) ?? 0) + avail);
     }
 
-    const breakdown = Array.from(byType.entries()).sort((a, b) => b[1] - a[1]);
+    const breakdown = Array.from(byType.entries()).sort((a, b) => {
+      const pa = getCoffeePhaseInfo(a[0], coffeeTypes);
+      const pb = getCoffeePhaseInfo(b[0], coffeeTypes);
+      return pa.rank - pb.rank || b[1] - a[1];
+    });
     return { total, breakdown };
-  }, [batches]);
+  }, [batches, coffeeTypes]);
 
   const unassignedKilos = useMemo(
     () => unassignedHarvests.reduce((acc, h) => acc + Number(h.kilos || 0), 0),
     [unassignedHarvests]
   );
-
-  const visibleBatches = useMemo(() => {
-    if (showOnlyAvailable === 'all') return batches;
-    return batches.filter((b) => Number(b.available_kilos) > 0);
-  }, [batches, showOnlyAvailable]);
 
   const openCreateMode = (mode: 'harvests' | 'manual') => {
     setError(null);
@@ -350,16 +498,39 @@ export function CoffeeBatchesSection({
     await onRefresh();
   };
 
+  const allowedNextPhasesForSource = useMemo(() => {
+    if (!transformSource) return [];
+    return getAllowedNextPhases(transformSource.coffee_type, coffeeTypes);
+  }, [transformSource, coffeeTypes]);
+
+  const detailAllowedNextPhases = useMemo(() => {
+    if (!detailBatch) return [];
+    return getAllowedNextPhases(detailBatch.coffee_type, coffeeTypes);
+  }, [detailBatch, coffeeTypes]);
+
   const openTransform = (batch: CoffeeBatch) => {
+    const nextPhases = getAllowedNextPhases(batch.coffee_type, coffeeTypes);
+    if (nextPhases.length === 0) {
+      setError(
+        `«${batch.coffee_type}» ya es la última fase configurada. Si necesitas otra fase posterior, agrégala en Tipos.`
+      );
+      return;
+    }
+
+    const root = findRootBatch(batch);
+    const nextType = nextPhases[0];
+    const nextInfo = getCoffeePhaseInfo(nextType, coffeeTypes);
+    const phaseSuffix = nextInfo.phaseNumber
+      ? `F${nextInfo.phaseNumber}`
+      : 'P';
+
     setDetailBatchId(null);
     setError(null);
     setFeedback(null);
     setEditingBatch(null);
     setTransformSource(batch);
-    setTrCode(`${batch.code}-P`);
-    const nextSuggested =
-      activeTypeNames.find((t) => t !== batch.coffee_type) ?? 'Pergamino Seco';
-    setTrType(nextSuggested);
+    setTrCode(`${root.code}-${phaseSuffix}`);
+    setTrType(nextType);
     setShowTrCustomType(false);
     setTrInputKilos(String(batch.available_kilos));
     setTrOutputKilos('');
@@ -389,7 +560,17 @@ export function CoffeeBatchesSection({
       return;
     }
     if (!trCode.trim() || !trType.trim()) {
-      setError('Código y nuevo tipo son obligatorios.');
+      setError('Código y nueva fase son obligatorios.');
+      return;
+    }
+
+    const phaseCheck = validatePhaseTransition(
+      transformSource.coffee_type,
+      trType,
+      coffeeTypes
+    );
+    if (!phaseCheck.ok) {
+      setError(phaseCheck.message);
       return;
     }
 
@@ -432,6 +613,22 @@ export function CoffeeBatchesSection({
     if (!edCode.trim() || !edType.trim()) {
       setError('Código y tipo son obligatorios.');
       return;
+    }
+
+    // Also guard manual edits from regressing behind parent batch's phase.
+    if (editingBatch.source_batch_id) {
+      const parent = batchesMap.get(editingBatch.source_batch_id);
+      if (parent) {
+        const phaseCheck = validatePhaseTransition(
+          parent.coffee_type,
+          edType,
+          coffeeTypes
+        );
+        if (!phaseCheck.ok) {
+          setError(phaseCheck.message);
+          return;
+        }
+      }
     }
 
     setPendingConfirm({
@@ -556,8 +753,8 @@ export function CoffeeBatchesSection({
     if (!pendingConfirm) return { title: '', message: '', danger: false };
     if (pendingConfirm.kind === 'transform') {
       return {
-        title: 'Confirmar proceso',
-        message: `¿Descontar ${formatKilos(pendingConfirm.inputKilos)} de ${pendingConfirm.source.code} y crear ${pendingConfirm.newCode} con ${formatKilos(pendingConfirm.outputKilos)} de ${pendingConfirm.newType}?`,
+        title: 'Confirmar avance de fase',
+        message: `¿Descontar ${formatKilos(pendingConfirm.inputKilos)} de ${pendingConfirm.source.code} (${pendingConfirm.source.coffee_type}) y registrar ${pendingConfirm.newCode} con ${formatKilos(pendingConfirm.outputKilos)} de ${pendingConfirm.newType}?`,
         danger: false,
       };
     }
@@ -570,7 +767,7 @@ export function CoffeeBatchesSection({
     }
     return {
       title: 'Eliminar tanda',
-      message: `¿Eliminar la tanda ${pendingConfirm.batch.code}? Si proviene de otra tanda, los kilos volverán a la tanda origen.`,
+      message: `¿Eliminar la tanda ${pendingConfirm.batch.code}? Si proviene de otra tanda, los kilos volverán a la fase anterior.`,
       danger: true,
     };
   })();
@@ -579,6 +776,11 @@ export function CoffeeBatchesSection({
   const detailLot = detailBatch?.lot_id ? lotsMap.get(detailBatch.lot_id) : null;
   const detailAvail = detailBatch ? Number(detailBatch.available_kilos) || 0 : 0;
   const detailInitial = detailBatch ? Number(detailBatch.initial_kilos) || 0 : 0;
+  const detailPhase = detailBatch
+    ? getCoffeePhaseInfo(detailBatch.coffee_type, coffeeTypes)
+    : null;
+  const detailCanAdvance =
+    detailAvail > 0 && detailAllowedNextPhases.length > 0;
 
   const anySheetOpen =
     createMode !== 'none' || transformSource !== null || editingBatch !== null;
@@ -602,23 +804,27 @@ export function CoffeeBatchesSection({
             className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#f4f5f3] px-3 text-xs font-semibold text-[#434e47] transition active:bg-[#e6e9e4]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            Tipos
+            Fases
           </button>
         </div>
 
         {generalInventory.breakdown.length > 0 ? (
           <div className="no-scrollbar -mx-1 mt-3.5 flex gap-1.5 overflow-x-auto px-1">
-            {generalInventory.breakdown.map(([type, kilos]) => (
-              <span
-                key={type}
-                className="shrink-0 rounded-full bg-[#e6efe9] px-3 py-1 text-xs text-[#173c2d]"
-              >
-                {type}{' '}
-                <strong className="tabular-nums font-bold">
-                  {formatKilos(kilos)}
-                </strong>
-              </span>
-            ))}
+            {generalInventory.breakdown.map(([type, kilos]) => {
+              const info = getCoffeePhaseInfo(type, coffeeTypes);
+              return (
+                <span
+                  key={type}
+                  className="shrink-0 rounded-full bg-[#e6efe9] px-3 py-1 text-xs text-[#173c2d]"
+                >
+                  {info.phaseNumber ? `F${info.phaseNumber} · ` : ''}
+                  {type}{' '}
+                  <strong className="tabular-nums font-bold">
+                    {formatKilos(kilos)}
+                  </strong>
+                </span>
+              );
+            })}
           </div>
         ) : (
           <p className="mt-2.5 text-xs text-[#7c8780]">
@@ -656,7 +862,7 @@ export function CoffeeBatchesSection({
       {/* Filter row */}
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
-          Tandas ({visibleBatches.length})
+          Tandas ({visibleFamilies.length})
         </h2>
         <div className="w-40">
           <SegmentedControl
@@ -671,95 +877,206 @@ export function CoffeeBatchesSection({
         </div>
       </div>
 
-      {/* Grouped batch list */}
+      {/* Grouped by Tanda family -> Phases */}
       {loading ? (
         <ListSkeleton rows={4} />
-      ) : visibleBatches.length === 0 ? (
+      ) : visibleFamilies.length === 0 ? (
         <EmptyState
           icon={Package}
           title="No hay tandas aquí"
           description="Crea una tanda manual o agrupa recolecciones pendientes."
         />
       ) : (
-        <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
-          {visibleBatches.map((batch) => {
-            const lot = batch.lot_id ? lotsMap.get(batch.lot_id) : null;
-            const avail = Number(batch.available_kilos) || 0;
-            const initial = Number(batch.initial_kilos) || 0;
-            const timeline = getBatchTimeline(batch.id);
-            const hasChain = timeline.length > 1;
+        <div className="space-y-3.5">
+          {visibleFamilies.map((family) => {
+            const showEmpty =
+              showOnlyAvailable === 'all' ||
+              Boolean(expandedEmptyFamilies[family.root.id]);
+            const rowsToRender = showEmpty
+              ? family.allBatches
+              : family.activeBatches;
+            const hasHiddenEmpty =
+              showOnlyAvailable === 'avail' && family.emptyBatches.length > 0;
 
             return (
-              <button
-                key={batch.id}
-                type="button"
-                onClick={() => setDetailBatchId(batch.id)}
-                className="flex min-h-[72px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
+              <section
+                key={family.root.id}
+                className="overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)]"
               >
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                    avail > 0
-                      ? 'bg-[#e6efe9] text-[#173c2d]'
-                      : 'bg-[#f1f3f0] text-[#8d9791]'
-                  }`}
-                >
-                  <Package className="h-4.5 w-4.5" />
-                </span>
+                {/* Tanda family header */}
+                <div className="border-b border-[#f0f2ef] px-4 pt-3.5 pb-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-[15px] font-extrabold tracking-[-0.01em] text-[#111814]">
+                        Tanda {family.root.code}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                        Inicio {formatDateShort(family.root.process_date)}
+                        {family.lotName ? ` · ${family.lotName}` : ''}
+                      </p>
+                    </div>
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate text-[15px] font-bold text-[#111814]">
-                      {batch.code}
-                    </span>
-                    <span className="shrink-0 rounded-full bg-[#f4f5f3] px-2 py-0.5 text-[11px] font-semibold text-[#4f5a53]">
-                      {batch.coffee_type}
-                    </span>
+                    <div className="shrink-0 text-right">
+                      <p
+                        className={`tabular-nums text-[15px] font-extrabold ${
+                          family.totalAvailable > 0
+                            ? 'text-[#173c2d]'
+                            : 'text-[#9aa39d]'
+                        }`}
+                      >
+                        {family.totalAvailable > 0
+                          ? formatKilos(family.totalAvailable)
+                          : 'Agotada'}
+                      </p>
+                      <p className="text-[11px] text-[#7c8780]">
+                        {family.allBatches.length}{' '}
+                        {family.allBatches.length === 1 ? 'registro' : 'fases'}
+                      </p>
+                    </div>
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-[#69746d]">
-                    {formatDateShort(batch.process_date)}
-                    {lot ? ` · ${lot.name}` : ''}
-                    {hasChain ? ` · ${timeline.length} etapas` : ''}
-                  </p>
+
+                  {/* Phase progression strip */}
+                  {family.phaseFlow.length > 1 && (
+                    <div className="no-scrollbar mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5 text-[11px]">
+                      {family.phaseFlow.map((step, idx) => (
+                        <span
+                          key={step.key}
+                          className="inline-flex shrink-0 items-center gap-1"
+                        >
+                          {idx > 0 && (
+                            <span className="text-[#c0c7c2]">→</span>
+                          )}
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-semibold ${
+                              step.available > 0
+                                ? 'bg-[#e6efe9] text-[#173c2d]'
+                                : 'bg-[#f1f3f0] text-[#8d9791]'
+                            }`}
+                          >
+                            {step.phaseNumber ? `F${step.phaseNumber} ` : ''}
+                            {step.label}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div className="shrink-0 text-right">
-                  <p
-                    className={`tabular-nums text-[15px] font-bold ${
-                      avail > 0 ? 'text-[#111814]' : 'text-[#9aa39d]'
-                    }`}
-                  >
-                    {formatKilos(avail)}
-                  </p>
-                  <p className="tabular-nums mt-0.5 text-[11px] text-[#7c8780]">
-                    de {formatKilos(initial)}
-                  </p>
+                {/* Phase rows inside this Tanda */}
+                <div className="divide-y divide-[#f0f2ef]">
+                  {rowsToRender.map((batch) => {
+                    const info = getCoffeePhaseInfo(
+                      batch.coffee_type,
+                      coffeeTypes
+                    );
+                    const avail = Number(batch.available_kilos) || 0;
+                    const initial = Number(batch.initial_kilos) || 0;
+                    const badgeText = info.phaseNumber
+                      ? `F${info.phaseNumber}`
+                      : '•';
+
+                    return (
+                      <button
+                        key={batch.id}
+                        type="button"
+                        onClick={() => setDetailBatchId(batch.id)}
+                        className="flex min-h-[62px] w-full items-center gap-3 px-4 py-2.5 text-left transition active:bg-[#f6f7f5]"
+                      >
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-extrabold ${
+                            avail > 0
+                              ? 'bg-[#e6efe9] text-[#173c2d]'
+                              : 'bg-[#f1f3f0] text-[#8d9791]'
+                          }`}
+                        >
+                          {badgeText}
+                        </span>
+
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`truncate text-[14px] font-semibold ${
+                              avail > 0 ? 'text-[#111814]' : 'text-[#7c8780]'
+                            }`}
+                          >
+                            {info.phaseNumber ? `${info.phaseLabel} · ` : ''}
+                            {batch.coffee_type}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-[#7c8780]">
+                            {batch.code} · {formatDateShort(batch.process_date)}
+                          </p>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <p
+                            className={`tabular-nums text-[14px] font-bold ${
+                              avail > 0 ? 'text-[#111814]' : 'text-[#9aa39d]'
+                            }`}
+                          >
+                            {avail > 0 ? formatKilos(avail) : '0 kg'}
+                          </p>
+                          <p className="tabular-nums text-[11px] text-[#8d9791]">
+                            de {formatKilos(initial)}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              </button>
+
+                {hasHiddenEmpty && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedEmptyFamilies((prev) => ({
+                        ...prev,
+                        [family.root.id]: !prev[family.root.id],
+                      }))
+                    }
+                    className="flex min-h-[40px] w-full items-center justify-center gap-1 border-t border-[#f0f2ef] bg-[#fafbfa] text-xs font-semibold text-[#5a655e] active:bg-[#f0f2ef]"
+                  >
+                    {expandedEmptyFamilies[family.root.id] ? (
+                      <>
+                        <ChevronUp className="h-3.5 w-3.5" />
+                        Ocultar fases ya procesadas
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown className="h-3.5 w-3.5" />
+                        Ver {family.emptyBatches.length}{' '}
+                        {family.emptyBatches.length === 1
+                          ? 'fase anterior'
+                          : 'fases anteriores'}
+                      </>
+                    )}
+                  </button>
+                )}
+              </section>
             );
           })}
         </div>
       )}
 
-      <Fab
-        label="Nueva tanda"
-        onClick={() => openCreateMode('manual')}
-      />
+      <Fab label="Nueva tanda" onClick={() => openCreateMode('manual')} />
 
       {/* Batch Detail & Timeline Bottom Sheet */}
       <BottomSheet
         open={detailBatch !== null}
         onClose={() => setDetailBatchId(null)}
-        title={detailBatch?.code ?? 'Tanda'}
+        title={
+          detailBatch
+            ? `${detailPhase?.phaseNumber ? `${detailPhase.phaseLabel} · ` : ''}${detailBatch.coffee_type}`
+            : 'Tanda'
+        }
         subtitle={
           detailBatch
-            ? `${detailBatch.coffee_type} · ${formatDateShort(detailBatch.process_date)}`
+            ? `${detailBatch.code} · ${formatDateShort(detailBatch.process_date)}`
             : ''
         }
         fullHeight
         footer={
           detailBatch && (
             <div className="flex gap-2">
-              {detailAvail > 0 && (
+              {detailCanAdvance && (
                 <button
                   type="button"
                   onClick={() => openTransform(detailBatch)}
@@ -774,11 +1091,11 @@ export function CoffeeBatchesSection({
                 onClick={() => openEditBatch(detailBatch)}
                 aria-label="Editar tanda"
                 className={`flex min-h-[50px] items-center justify-center gap-1.5 rounded-[14px] bg-[#eceee9] px-4 text-sm font-semibold text-[#111814] active:bg-[#dfe2dc] ${
-                  detailAvail > 0 ? '' : 'flex-1'
+                  detailCanAdvance ? '' : 'flex-1'
                 }`}
               >
                 <Edit3 className="h-4 w-4" />
-                {detailAvail > 0 ? '' : 'Editar'}
+                {detailCanAdvance ? '' : 'Editar'}
               </button>
               <button
                 type="button"
@@ -796,10 +1113,9 @@ export function CoffeeBatchesSection({
       >
         {detailBatch && (
           <div className="space-y-4">
-            {/* Hero numbers */}
             <div className="rounded-2xl bg-[#f4f5f3] p-4 text-center">
               <p className="text-xs font-medium text-[#5a655e]">
-                Disponible ahora
+                Disponible en esta fase
               </p>
               <p className="tabular-nums mt-1 text-[34px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
                 {formatKilos(detailAvail)}
@@ -809,6 +1125,12 @@ export function CoffeeBatchesSection({
                 {detailLot ? ` · ${detailLot.name}` : ''}
               </p>
             </div>
+
+            {detailAvail > 0 && !detailCanAdvance && (
+              <div className="rounded-2xl bg-[#f1f6f3] px-4 py-3 text-xs font-medium text-[#173c2d]">
+                Esta es la última fase del proceso. Ya está lista para venta.
+              </div>
+            )}
 
             {detailBatch.notes && (
               <div className="rounded-2xl bg-[#f8f9f7] px-4 py-3 text-sm text-[#434e47]">
@@ -823,12 +1145,13 @@ export function CoffeeBatchesSection({
             <div>
               <p className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
                 <History className="h-3.5 w-3.5" />
-                Historial ({detailTimeline.length}{' '}
-                {detailTimeline.length === 1 ? 'etapa' : 'etapas'})
+                Historial de la tanda ({detailTimeline.length}{' '}
+                {detailTimeline.length === 1 ? 'fase' : 'fases'})
               </p>
               <ol className="space-y-3 border-l-2 border-[#d4e3da] pl-4">
-                {detailTimeline.map((node, idx) => {
+                {detailTimeline.map((node) => {
                   const sb = node.batch;
+                  const sbInfo = getCoffeePhaseInfo(sb.coffee_type, coffeeTypes);
                   const isCurrent = sb.id === detailBatch.id;
                   const sbAvail = Number(sb.available_kilos) || 0;
                   const sbInit = Number(sb.initial_kilos) || 0;
@@ -846,7 +1169,8 @@ export function CoffeeBatchesSection({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-[#111814]">
-                            {idx + 1}. {sb.coffee_type}{' '}
+                            {sbInfo.phaseNumber ? `${sbInfo.phaseLabel} · ` : ''}
+                            {sb.coffee_type}{' '}
                             <span className="font-normal text-[#7c8780]">
                               {sb.code}
                             </span>
@@ -892,8 +1216,8 @@ export function CoffeeBatchesSection({
       <BottomSheet
         open={showTypeManager}
         onClose={() => setShowTypeManager(false)}
-        title="Tipos de café"
-        subtitle="Toca un tipo para activarlo o desactivarlo"
+        title="Fases y tipos de café"
+        subtitle="Orden: Cereza → Lavado → Pergamino → Trillado → Tostado → Molido"
       >
         <div className="space-y-4">
           <form onSubmit={handleAddType} className="flex gap-2">
@@ -913,20 +1237,24 @@ export function CoffeeBatchesSection({
           </form>
 
           <div className="flex flex-wrap gap-2">
-            {coffeeTypes.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => void handleToggleType(t)}
-                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
-                  t.active
-                    ? 'bg-[#e6efe9] text-[#173c2d]'
-                    : 'bg-[#f1f3f0] text-[#8d9791] line-through'
-                }`}
-              >
-                {t.name}
-              </button>
-            ))}
+            {coffeeTypes.map((t) => {
+              const info = getCoffeePhaseInfo(t.name, coffeeTypes);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => void handleToggleType(t)}
+                  className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                    t.active
+                      ? 'bg-[#e6efe9] text-[#173c2d]'
+                      : 'bg-[#f1f3f0] text-[#8d9791] line-through'
+                  }`}
+                >
+                  {info.phaseNumber ? `F${info.phaseNumber} · ` : ''}
+                  {t.name}
+                </button>
+              );
+            })}
           </div>
         </div>
       </BottomSheet>
@@ -1005,9 +1333,10 @@ export function CoffeeBatchesSection({
           </div>
 
           <div>
-            <label className="field-label">Tipo de café</label>
+            <label className="field-label">Fase inicial del café</label>
             <div className="flex flex-wrap gap-1.5">
-              {activeTypeNames.slice(0, 5).map((t) => {
+              {activeTypeNames.slice(0, 6).map((t) => {
+                const info = getCoffeePhaseInfo(t, coffeeTypes);
                 const selected = !showNewCustomType && newCoffeeType === t;
                 return (
                   <button
@@ -1023,6 +1352,7 @@ export function CoffeeBatchesSection({
                         : 'bg-[#f1f3f0] text-[#434e47]'
                     }`}
                   >
+                    {info.phaseNumber ? `F${info.phaseNumber} · ` : ''}
                     {t}
                   </button>
                 );
@@ -1044,7 +1374,7 @@ export function CoffeeBatchesSection({
                 type="text"
                 value={newCoffeeType}
                 onChange={(e) => setNewCoffeeType(e.target.value)}
-                placeholder="Escribe el tipo o estado"
+                placeholder="Escribe la fase o tipo"
                 required
                 className="field-base mt-2.5 text-sm"
               />
@@ -1094,7 +1424,7 @@ export function CoffeeBatchesSection({
                   {formatKilos(selectedHarvestsKilos)}
                 </span>
               </div>
-              <div className="max-h-56 overflow-y-auto rounded-2xl bg-[#f4f5f3] p-2 space-y-1.5">
+              <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-2xl bg-[#f4f5f3] p-2">
                 {unassignedHarvests.map((h) => {
                   const checked = selectedHarvestIds.includes(h.id);
                   const wName = workersMap.get(h.worker_id)?.name ?? 'Ayudante';
@@ -1137,7 +1467,7 @@ export function CoffeeBatchesSection({
         </form>
       </BottomSheet>
 
-      {/* Transform Batch Bottom Sheet */}
+      {/* Transform Batch Bottom Sheet — strictly forward-only phases */}
       <BottomSheet
         open={transformSource !== null}
         onClose={() => {
@@ -1146,12 +1476,12 @@ export function CoffeeBatchesSection({
         }}
         title={
           transformSource
-            ? `Transformar ${transformSource.code}`
-            : 'Transformar tanda'
+            ? `Avanzar fase · ${transformSource.code}`
+            : 'Avanzar fase'
         }
         subtitle={
           transformSource
-            ? `Disponible: ${formatKilos(transformSource.available_kilos)} de ${transformSource.coffee_type}`
+            ? `Desde ${transformSource.coffee_type} (${formatKilos(transformSource.available_kilos)} disp.)`
             : ''
         }
         fullHeight
@@ -1162,7 +1492,7 @@ export function CoffeeBatchesSection({
             disabled={saving}
             className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-50"
           >
-            Pasar a siguiente etapa
+            Pasar a siguiente fase
           </button>
         }
       >
@@ -1223,31 +1553,33 @@ export function CoffeeBatchesSection({
             )}
 
             <div>
-              <label className="field-label">Nuevo estado del café</label>
+              <label className="field-label">
+                Siguiente fase (no se permite retroceder)
+              </label>
               <div className="flex flex-wrap gap-1.5">
-                {activeTypeNames
-                  .filter((t) => t !== transformSource.coffee_type)
-                  .slice(0, 5)
-                  .map((t) => {
-                    const selected = !showTrCustomType && trType === t;
-                    return (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => {
-                          setShowTrCustomType(false);
-                          setTrType(t);
-                        }}
-                        className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
-                          selected
-                            ? 'bg-[#173c2d] text-white'
-                            : 'bg-[#f1f3f0] text-[#434e47]'
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    );
-                  })}
+                {allowedNextPhasesForSource.map((t) => {
+                  const info = getCoffeePhaseInfo(t, coffeeTypes);
+                  const selected = !showTrCustomType && trType === t;
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => {
+                        setShowTrCustomType(false);
+                        setTrType(t);
+                        setError(null);
+                      }}
+                      className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                        selected
+                          ? 'bg-[#173c2d] text-white'
+                          : 'bg-[#f1f3f0] text-[#434e47]'
+                      }`}
+                    >
+                      {info.phaseNumber ? `F${info.phaseNumber} · ` : ''}
+                      {t}
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
                   onClick={() => setShowTrCustomType((v) => !v)}
@@ -1265,7 +1597,7 @@ export function CoffeeBatchesSection({
                   type="text"
                   value={trType}
                   onChange={(e) => setTrType(e.target.value)}
-                  placeholder="Escribe el nuevo estado"
+                  placeholder="Escribe la fase posterior"
                   required
                   className="field-base mt-2.5 text-sm"
                 />
@@ -1274,7 +1606,7 @@ export function CoffeeBatchesSection({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="field-label">Código nuevo</label>
+                <label className="field-label">Código nueva fase</label>
                 <input
                   type="text"
                   value={trCode}
@@ -1301,7 +1633,7 @@ export function CoffeeBatchesSection({
                 type="text"
                 value={trNotes}
                 onChange={(e) => setTrNotes(e.target.value)}
-                placeholder="Detalle del secado o molienda"
+                placeholder="Detalle del lavado, secado o molienda"
                 className="field-base text-sm"
               />
             </div>
@@ -1363,7 +1695,7 @@ export function CoffeeBatchesSection({
           </div>
 
           <div>
-            <label className="field-label">Tipo de café</label>
+            <label className="field-label">Tipo / fase de café</label>
             <input
               type="text"
               value={edType}

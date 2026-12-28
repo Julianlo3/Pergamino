@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   AlertCircle,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   Edit3,
   Receipt,
   RefreshCw,
@@ -34,6 +36,7 @@ import { SegmentedControl } from './ui/SegmentedControl';
 import { Toast } from './ui/Toast';
 
 type DateRangeFilter = 'today' | 'week' | 'month' | 'all' | 'custom';
+type GroupMode = 'category' | 'date';
 
 interface ExpensePayload {
   date: string;
@@ -65,7 +68,11 @@ export function ExpensesPanel() {
   const [showCatManager, setShowCatManager] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
 
-  // Filtros
+  // Filtros y modo de agrupación
+  const [groupMode, setGroupMode] = useState<GroupMode>('category');
+  const [expandedCategories, setExpandedCategories] = useState<
+    Record<string, boolean>
+  >({});
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('week');
   const [customDate, setCustomDate] = useState(getBogotaToday());
   const [categoryFilter, setCategoryFilter] = useState('');
@@ -328,27 +335,52 @@ export function ExpensesPanel() {
     categoryFilter,
   ]);
 
-  const groupedExpenses = useMemo(
+  const groupedByDate = useMemo(
     () => groupByDate(filteredExpenses),
     [filteredExpenses]
   );
 
   const summary = useMemo(() => {
     let total = 0;
-    const byCategory = new Map<string, number>();
+    const byCategory = new Map<string, { total: number; items: Expense[] }>();
     for (const item of filteredExpenses) {
       const val = Number(item.amount) || 0;
       total += val;
-      byCategory.set(
-        item.category_name,
-        (byCategory.get(item.category_name) ?? 0) + val
-      );
+      const entry = byCategory.get(item.category_name);
+      if (entry) {
+        entry.total += val;
+        entry.items.push(item);
+      } else {
+        byCategory.set(item.category_name, { total: val, items: [item] });
+      }
     }
-    const breakdown = Array.from(byCategory.entries()).sort(
-      (a, b) => b[1] - a[1]
-    );
-    return { total, count: filteredExpenses.length, breakdown };
+    const categoryGroups = Array.from(byCategory.entries())
+      .map(([categoryName, data]) => ({
+        categoryName,
+        total: data.total,
+        items: data.items,
+        pct: total > 0 ? Math.round((data.total / total) * 100) : 0,
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    return { total, count: filteredExpenses.length, categoryGroups };
   }, [filteredExpenses]);
+
+  const allCategoriesExpanded =
+    summary.categoryGroups.length > 0 &&
+    summary.categoryGroups.every((g) => Boolean(expandedCategories[g.categoryName]));
+
+  const toggleAllCategories = () => {
+    if (allCategoriesExpanded) {
+      setExpandedCategories({});
+    } else {
+      const next: Record<string, boolean> = {};
+      summary.categoryGroups.forEach((g) => {
+        next[g.categoryName] = true;
+      });
+      setExpandedCategories(next);
+    }
+  };
 
   const categoryFilterOptions = useMemo(() => {
     const set = new Set<string>();
@@ -402,21 +434,17 @@ export function ExpensesPanel() {
           </span>
         </div>
 
-        {summary.breakdown.length > 0 && (
-          <div className="no-scrollbar -mx-1 mt-3.5 flex gap-1.5 overflow-x-auto px-1">
-            {summary.breakdown.slice(0, 5).map(([catName, amt]) => (
-              <span
-                key={catName}
-                className="shrink-0 rounded-full bg-[#f4f5f3] px-3 py-1 text-xs text-[#4f5a53]"
-              >
-                {catName}{' '}
-                <strong className="tabular-nums font-semibold text-[#111814]">
-                  {formatCOP(amt)}
-                </strong>
-              </span>
-            ))}
-          </div>
-        )}
+        <div className="mt-3.5">
+          <SegmentedControl
+            size="sm"
+            options={[
+              { value: 'category', label: 'Por categoría' },
+              { value: 'date', label: 'Por fecha' },
+            ]}
+            value={groupMode}
+            onChange={setGroupMode}
+          />
+        </div>
       </section>
 
       {/* Filter bar */}
@@ -482,18 +510,122 @@ export function ExpensesPanel() {
         </div>
       )}
 
-      {/* Grouped list */}
+      {/* List content */}
       {loading ? (
         <ListSkeleton rows={4} />
-      ) : groupedExpenses.length === 0 ? (
+      ) : filteredExpenses.length === 0 ? (
         <EmptyState
           icon={Receipt}
           title="Sin gastos registrados"
           description="No hay gastos para este periodo. Toca «Nuevo gasto» para anotar uno."
         />
+      ) : groupMode === 'category' ? (
+        <div className="space-y-3">
+          {summary.categoryGroups.length > 1 && (
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+                {summary.categoryGroups.length} categorías
+              </span>
+              <button
+                type="button"
+                onClick={toggleAllCategories}
+                className="text-xs font-semibold text-[#173c2d]"
+              >
+                {allCategoriesExpanded ? 'Contraer todo' : 'Ver todo'}
+              </button>
+            </div>
+          )}
+
+          {summary.categoryGroups.map((group) => {
+            const isExpanded =
+              Boolean(expandedCategories[group.categoryName]) ||
+              summary.categoryGroups.length === 1;
+
+            return (
+              <section
+                key={group.categoryName}
+                className="overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)]"
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedCategories((prev) => ({
+                      ...prev,
+                      [group.categoryName]: !prev[group.categoryName],
+                    }))
+                  }
+                  className="w-full px-4 py-3.5 text-left transition active:bg-[#f6f7f5]"
+                >
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#f4ece3] text-[#7c4d25]">
+                      <Tag className="h-4.5 w-4.5" />
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[15px] font-bold text-[#111814]">
+                        {group.categoryName}
+                      </p>
+                      <p className="tabular-nums mt-0.5 text-xs text-[#69746d]">
+                        {group.items.length}{' '}
+                        {group.items.length === 1 ? 'gasto' : 'gastos'} ·{' '}
+                        {group.pct}% del total
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <p className="tabular-nums text-[15px] font-extrabold text-[#111814]">
+                        {formatCOP(group.total)}
+                      </p>
+                      {summary.categoryGroups.length > 1 &&
+                        (isExpanded ? (
+                          <ChevronUp className="h-4 w-4 text-[#7c8780]" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-[#7c8780]" />
+                        ))}
+                    </div>
+                  </div>
+
+                  {/* Subtle share bar */}
+                  <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[#f0f2ef]">
+                    <div
+                      className="h-full rounded-full bg-[#c67c3b]"
+                      style={{ width: `${Math.max(group.pct, 3)}%` }}
+                    />
+                  </div>
+                </button>
+
+                {isExpanded && (
+                  <div className="border-t border-[#f0f2ef] bg-[#fafbfa] divide-y divide-[#eff1ee]">
+                    {group.items.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setDetailItem(item)}
+                        className="flex min-h-[58px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition active:bg-[#f0f2ef]"
+                      >
+                        <div className="min-w-0 flex-1 pl-1">
+                          <p className="truncate text-[14px] font-medium text-[#111814]">
+                            {item.description}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                            {formatDateShort(item.date)} ·{' '}
+                            {PAYMENT_METHOD_LABELS[item.payment_method]}
+                          </p>
+                        </div>
+                        <p className="tabular-nums shrink-0 text-[14px] font-semibold text-[#111814]">
+                          {formatCOP(item.amount)}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
       ) : (
         <div className="space-y-4">
-          {groupedExpenses.map((group) => {
+          {groupedByDate.map((group) => {
             const groupTotal = group.items.reduce(
               (sum, i) => sum + (Number(i.amount) || 0),
               0
@@ -676,7 +808,6 @@ export function ExpensesPanel() {
             </div>
           )}
 
-          {/* Amount prominent */}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="field-label">Valor (COP)</label>
@@ -705,7 +836,6 @@ export function ExpensesPanel() {
             </div>
           </div>
 
-          {/* Description */}
           <div>
             <label className="field-label">Descripción</label>
             <input
@@ -718,7 +848,6 @@ export function ExpensesPanel() {
             />
           </div>
 
-          {/* Category chips (single control, no duplicate select!) */}
           <div>
             <div className="mb-1.5 flex items-center justify-between">
               <label className="text-xs font-semibold text-[#4f5a53]">
@@ -758,7 +887,6 @@ export function ExpensesPanel() {
             )}
           </div>
 
-          {/* Payment method segmented control */}
           <div>
             <label className="field-label">Medio de pago</label>
             <SegmentedControl

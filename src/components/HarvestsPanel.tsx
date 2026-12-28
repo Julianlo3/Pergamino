@@ -12,6 +12,10 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import {
+  getCoffeePhaseInfo,
+  normalizeCoffeeTypeName,
+} from '../lib/coffeePhases';
 import { supabase } from '../lib/supabase';
 import {
   formatCOP,
@@ -56,6 +60,7 @@ type PendingConfirm =
   | { kind: 'delete'; item: Harvest; workerName: string };
 
 const LAST_RATE_STORAGE_KEY = 'pergamino_last_harvest_rate';
+const DEFAULT_HARVEST_TYPE = 'Cereza';
 
 export function HarvestsPanel() {
   const { profile } = useAuth();
@@ -84,6 +89,7 @@ export function HarvestsPanel() {
   const [editingItem, setEditingItem] = useState<Harvest | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [detailItem, setDetailItem] = useState<Harvest | null>(null);
+  const [showTypePicker, setShowTypePicker] = useState(false);
   const [showCustomType, setShowCustomType] = useState(false);
 
   const [date, setDate] = useState(getBogotaToday());
@@ -93,7 +99,7 @@ export function HarvestsPanel() {
     if (typeof window === 'undefined') return '800';
     return localStorage.getItem(LAST_RATE_STORAGE_KEY) || '800';
   });
-  const [coffeeType, setCoffeeType] = useState('Cereza');
+  const [coffeeType, setCoffeeType] = useState(DEFAULT_HARVEST_TYPE);
   const [lotId, setLotId] = useState('');
   const [batchId, setBatchId] = useState('');
   const [notes, setNotes] = useState('');
@@ -191,11 +197,23 @@ export function HarvestsPanel() {
     [batches]
   );
 
+  // Always keep Cereza guaranteed first in suggestions, sorted by phase order.
   const typeSuggestions = useMemo(() => {
-    const names = new Set<string>();
-    coffeeTypes.forEach((t) => names.add(t.name));
-    if (names.size === 0) names.add('Cereza');
-    return Array.from(names);
+    const byNorm = new Map<string, string>();
+    byNorm.set(normalizeCoffeeTypeName(DEFAULT_HARVEST_TYPE), DEFAULT_HARVEST_TYPE);
+
+    for (const t of coffeeTypes) {
+      const norm = normalizeCoffeeTypeName(t.name);
+      if (!byNorm.has(norm)) {
+        byNorm.set(norm, t.name);
+      }
+    }
+
+    return Array.from(byNorm.values()).sort((a, b) => {
+      const pa = getCoffeePhaseInfo(a, coffeeTypes);
+      const pb = getCoffeePhaseInfo(b, coffeeTypes);
+      return pa.rank - pb.rank || a.localeCompare(b, 'es');
+    });
   }, [coffeeTypes]);
 
   const resetForm = useCallback(() => {
@@ -203,13 +221,14 @@ export function HarvestsPanel() {
     setDate(getBogotaToday());
     setWorkerId('');
     setKilosInput('');
-    setCoffeeType(typeSuggestions[0] ?? 'Cereza');
+    setCoffeeType(DEFAULT_HARVEST_TYPE);
     setLotId('');
     setBatchId('');
     setNotes('');
     setShowQuickWorker(false);
+    setShowTypePicker(false);
     setShowCustomType(false);
-  }, [typeSuggestions]);
+  }, []);
 
   const openCreateSheet = () => {
     resetForm();
@@ -232,9 +251,19 @@ export function HarvestsPanel() {
     if (canManageMoney && item.rate_per_kilo !== undefined) {
       setRateInput(String(item.rate_per_kilo));
     }
-    const nextType = item.coffee_type || 'Cereza';
+    const nextType = item.coffee_type || DEFAULT_HARVEST_TYPE;
+    const isDefault =
+      normalizeCoffeeTypeName(nextType) ===
+      normalizeCoffeeTypeName(DEFAULT_HARVEST_TYPE);
     setCoffeeType(nextType);
-    setShowCustomType(!typeSuggestions.slice(0, 4).includes(nextType));
+    setShowTypePicker(!isDefault);
+    setShowCustomType(
+      !isDefault &&
+        !typeSuggestions.some(
+          (t) =>
+            normalizeCoffeeTypeName(t) === normalizeCoffeeTypeName(nextType)
+        )
+    );
     setLotId(item.lot_id ?? '');
     setBatchId(item.batch_id ?? '');
     setNotes(item.notes ?? '');
@@ -300,11 +329,7 @@ export function HarvestsPanel() {
       return;
     }
 
-    const cleanType = coffeeType.trim();
-    if (!cleanType) {
-      setError('Escribe o selecciona el tipo de café.');
-      return;
-    }
+    const cleanType = coffeeType.trim() || DEFAULT_HARVEST_TYPE;
 
     let parsedRate = 0;
     if (canManageMoney) {
@@ -534,7 +559,7 @@ export function HarvestsPanel() {
 
   return (
     <div className="space-y-4">
-      {/* Summary card — Wise-style clean data-first hierarchy */}
+      {/* Summary card */}
       <section className="rounded-[22px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
         <div className="grid grid-cols-2 divide-x divide-[#edf0ec]">
           <div className="pr-3">
@@ -1070,51 +1095,77 @@ export function HarvestsPanel() {
             </div>
           )}
 
-          {/* Tipo de café — chips sin input duplicado */}
-          <div>
-            <label className="field-label">Tipo de café</label>
-            <div className="flex flex-wrap gap-1.5">
-              {typeSuggestions.slice(0, 4).map((t) => {
-                const selected = !showCustomType && coffeeType === t;
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => {
-                      setShowCustomType(false);
-                      setCoffeeType(t);
-                    }}
-                    className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
-                      selected
-                        ? 'bg-[#173c2d] text-white'
-                        : 'bg-[#f1f3f0] text-[#434e47]'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                );
-              })}
+          {/* Tipo de café: Cereza predeterminado; otros bajo "Cambiar tipo" */}
+          <div className="rounded-2xl bg-[#f8f9f7] px-3.5 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-[#5a655e]">
+                  Tipo de café
+                </span>
+                <span className="rounded-full bg-[#e6efe9] px-2.5 py-0.5 text-xs font-semibold text-[#173c2d]">
+                  {coffeeType || DEFAULT_HARVEST_TYPE}
+                </span>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setShowCustomType((v) => !v)}
-                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
-                  showCustomType
-                    ? 'bg-[#173c2d] text-white'
-                    : 'bg-[#f1f3f0] text-[#434e47]'
-                }`}
+                onClick={() => setShowTypePicker((v) => !v)}
+                className="text-xs font-semibold text-[#173c2d]"
               >
-                Otro
+                {showTypePicker ? 'Ocultar' : 'Cambiar'}
               </button>
             </div>
-            {showCustomType && (
-              <input
-                type="text"
-                value={coffeeType}
-                onChange={(e) => setCoffeeType(e.target.value)}
-                placeholder="Escribe el tipo o estado"
-                required
-                className="field-base mt-2.5 text-sm"
-              />
+
+            {showTypePicker && (
+              <div className="mt-3 space-y-2.5 border-t border-[#e8ebe6] pt-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {typeSuggestions.map((t) => {
+                    const selected =
+                      !showCustomType &&
+                      normalizeCoffeeTypeName(coffeeType) ===
+                        normalizeCoffeeTypeName(t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          setShowCustomType(false);
+                          setCoffeeType(t);
+                        }}
+                        className={`min-h-[36px] rounded-full px-3 text-xs font-semibold transition ${
+                          selected
+                            ? 'bg-[#173c2d] text-white'
+                            : 'bg-white text-[#434e47] ring-1 ring-[#e2e5e0]'
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomType((v) => !v)}
+                    className={`min-h-[36px] rounded-full px-3 text-xs font-semibold transition ${
+                      showCustomType
+                        ? 'bg-[#173c2d] text-white'
+                        : 'bg-white text-[#434e47] ring-1 ring-[#e2e5e0]'
+                    }`}
+                  >
+                    Otro
+                  </button>
+                </div>
+
+                {showCustomType && (
+                  <input
+                    type="text"
+                    value={coffeeType}
+                    onChange={(e) => setCoffeeType(e.target.value)}
+                    placeholder="Escribe el tipo o estado"
+                    required
+                    className="field-base bg-white text-sm"
+                  />
+                )}
+              </div>
             )}
           </div>
 
