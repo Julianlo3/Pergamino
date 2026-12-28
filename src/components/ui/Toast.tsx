@@ -26,29 +26,33 @@ export function Toast({
 
   return (
     <div
-      role="status"
-      aria-live={isError ? 'assertive' : 'polite'}
-      className={`animate-toast-in fixed left-1/2 z-50 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center gap-2.5 rounded-2xl px-4 py-3 text-[13px] font-medium shadow-lg ${
-        isError
-          ? 'bg-[#2b1016] text-rose-100'
-          : 'bg-[#111814] text-[#f4f5f3]'
-      }`}
+      className="pointer-events-none fixed inset-x-0 z-50 flex justify-center px-4"
       style={{ top: 'calc(4.1rem + env(safe-area-inset-top))' }}
     >
-      {isError ? (
-        <AlertCircle className="h-4.5 w-4.5 shrink-0 text-rose-400" />
-      ) : (
-        <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-[#72d69f]" />
-      )}
-      <span className="min-w-0 flex-1 leading-snug">{message}</span>
-      <button
-        type="button"
-        onClick={onDismiss}
-        aria-label="Cerrar aviso"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white/70 active:bg-white/10"
+      <div
+        role="status"
+        aria-live={isError ? 'assertive' : 'polite'}
+        className={`animate-toast-in pointer-events-auto flex w-full max-w-sm items-center gap-2.5 rounded-2xl px-4 py-3 text-[13px] font-medium ring-1 shadow-[0_12px_32px_rgba(17,24,20,0.28)] ${
+          isError
+            ? 'bg-[#2e1017] text-white ring-rose-400/25'
+            : 'bg-[#111814] text-white ring-white/15'
+        }`}
       >
-        <X className="h-3.5 w-3.5" />
-      </button>
+        {isError ? (
+          <AlertCircle className="h-4.5 w-4.5 shrink-0 text-rose-400" />
+        ) : (
+          <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-[#72d69f]" />
+        )}
+        <span className="min-w-0 flex-1 leading-snug">{message}</span>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Cerrar aviso"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white/75 active:bg-white/10"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
     </div>
   );
 }

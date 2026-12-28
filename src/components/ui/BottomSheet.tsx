@@ -49,22 +49,21 @@ export function BottomSheet({
       aria-label={title}
     >
       {/* Backdrop */}
-      <button
-        type="button"
-        aria-label="Cerrar panel"
+      <div
+        aria-hidden="true"
         onClick={onClose}
-        className="animate-fade-in fixed inset-0 bg-[#111814]/45 backdrop-blur-[2px]"
+        className="animate-fade-in fixed inset-0 bg-black/55 backdrop-blur-[2px]"
       />
 
       {/* Sheet container */}
       <div
-        className={`animate-sheet-up relative z-10 flex w-full max-w-md flex-col overflow-hidden rounded-t-[26px] bg-white shadow-2xl sm:rounded-[26px] ${
+        className={`animate-sheet-up relative z-10 flex w-full max-w-md flex-col overflow-hidden rounded-t-[26px] bg-white ring-1 ring-black/5 shadow-[0_-10px_40px_rgba(17,24,20,0.2)] sm:rounded-[26px] sm:shadow-2xl ${
           fullHeight ? 'max-h-[92dvh] min-h-[55dvh]' : 'max-h-[88dvh]'
         }`}
       >
         {/* Drag handle (mobile visual cue) */}
         <div className="flex shrink-0 justify-center pt-2.5 pb-1 sm:hidden">
-          <div className="h-1 w-10 rounded-full bg-[#d2d7d2]" />
+          <div className="h-1 w-10 rounded-full bg-[#c9d0ca]" />
         </div>
 
         {(title || headerAction) && (
@@ -96,7 +95,7 @@ export function BottomSheet({
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
           {children}
         </div>
 

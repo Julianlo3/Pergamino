@@ -210,24 +210,45 @@ export function SalesPanel() {
     const chosen = batchesMap.get(nextId);
     if (chosen) {
       setCoffeeType(chosen.coffee_type);
+      const baseAvail = Number(chosen.available_kilos) || 0;
+      const effAvail =
+        editingItem && editingItem.batch_id === chosen.id
+          ? baseAvail + (Number(editingItem.kilos) || 0)
+          : baseAvail;
+      setKilosInput(
+        effAvail > 0 ? String(Math.round(effAvail * 100) / 100) : ''
+      );
+      const batchDate = chosen.process_date || getBogotaToday();
+      setPaymentDate(batchDate);
+      if (isAdmin) {
+        setDate(batchDate);
+      }
     }
   };
 
   const resetForm = useCallback(() => {
     setEditingItem(null);
     const today = getBogotaToday();
-    setDate(today);
-    setPaymentDate(today);
     setPaymentMethod('efectivo');
     const firstAvail = batches.find((b) => Number(b.available_kilos) > 0);
     setBatchId(firstAvail?.id ?? '');
     setCoffeeType(
       firstAvail?.coffee_type ?? coffeeTypes[0]?.name ?? 'Pergamino Seco'
     );
-    setKilosInput('');
+    if (firstAvail) {
+      const avail = Number(firstAvail.available_kilos) || 0;
+      setKilosInput(avail > 0 ? String(Math.round(avail * 100) / 100) : '');
+      const batchDate = firstAvail.process_date || today;
+      setPaymentDate(batchDate);
+      setDate(isAdmin ? batchDate : today);
+    } else {
+      setKilosInput('');
+      setPaymentDate(today);
+      setDate(today);
+    }
     setBuyerName('');
     setNotes('');
-  }, [batches, coffeeTypes]);
+  }, [batches, coffeeTypes, isAdmin]);
 
   const openCreateSheet = () => {
     resetForm();
@@ -839,9 +860,10 @@ export function SalesPanel() {
                     : 'text-[#5a655e]'
                 }`}
               >
-                Disponible: {formatKilos(maxBatchKilos)}
+                Cargados {formatKilos(maxBatchKilos)} y fecha{' '}
+                {formatDateShort(selectedBatch.process_date)} (editable)
                 {parsedKilos > 0 && remainingAfterSale !== null
-                  ? ` → Quedarán ${formatKilos(remainingAfterSale)}`
+                  ? ` · Quedarán ${formatKilos(remainingAfterSale)}`
                   : ''}
               </p>
             )}
