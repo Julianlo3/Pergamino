@@ -1,8 +1,10 @@
 import { useMemo, useState, type ComponentType } from 'react';
 import {
   BarChart3,
-  Coffee,
+  ChevronLeft,
+  ChevronRight,
   LogOut,
+  MoreHorizontal,
   Package,
   Receipt,
   Scale,
@@ -19,70 +21,82 @@ import { HarvestsPanel } from './HarvestsPanel';
 import { SalesPanel } from './SalesPanel';
 import { UsersPanel } from './UsersPanel';
 import { WorkersPanel } from './WorkersPanel';
+import { AvatarInitials } from './ui/AvatarInitials';
+import { BottomSheet } from './ui/BottomSheet';
 
 interface TabConfig {
   id: AppTab;
   label: string;
+  pageTitle: string;
+  description: string;
   icon: ComponentType<{ className?: string }>;
   allowedRoles: UserRole[];
-  phaseLabel: string;
-  description: string;
+  primary: boolean;
 }
 
 const ALL_TABS: TabConfig[] = [
   {
     id: 'recoleccion',
     label: 'Recoger',
+    pageTitle: 'Recolección',
+    description: 'Kilos diarios recogidos por ayudante.',
     icon: Scale,
     allowedRoles: ['admin', 'encargado', 'operativo'],
-    phaseLabel: 'Fase 2',
-    description:
-      'Registro diario de kilos recogidos por trabajador y tarifa variable por kilo.',
+    primary: true,
   },
   {
     id: 'cafe',
     label: 'Café',
+    pageTitle: 'Café',
+    description: 'Tandas, procesos, inventario y lotes.',
     icon: Package,
     allowedRoles: ['admin', 'encargado'],
-    phaseLabel: 'Fase 2',
-    description:
-      'Control por tandas/general (cereza, secado, molienda) y gestión de lotes.',
-  },
-  {
-    id: 'recolectores',
-    label: 'Ayudante',
-    icon: UserCheck,
-    allowedRoles: ['admin', 'encargado'],
-    phaseLabel: 'Fase 2',
-    description:
-      'Ayudantes y recolectores: personas, resumen de kilos, historial de entregas y pagos finales.',
+    primary: true,
   },
   {
     id: 'gastos',
     label: 'Gastos',
+    pageTitle: 'Gastos',
+    description: 'Salidas por categoría y fecha.',
     icon: Receipt,
     allowedRoles: ['admin', 'encargado', 'operativo'],
-    phaseLabel: 'Fase 3',
-    description:
-      'Registro de gastos con categorías (guadaña, insumos, etc.). El rol operativo solo ve sus propios gastos menores.',
+    primary: true,
   },
   {
     id: 'ventas',
     label: 'Ventas',
+    pageTitle: 'Ventas',
+    description: 'Ventas por kilo y descuento de inventario.',
     icon: ShoppingBag,
     allowedRoles: ['admin', 'encargado'],
-    phaseLabel: 'Fase 3',
-    description:
-      'Ventas de contado por kilos, fecha y medio de pago, con descuento automático del inventario. El encargado solo ve ventas de hoy.',
+    primary: true,
+  },
+  {
+    id: 'recolectores',
+    label: 'Ayudantes',
+    pageTitle: 'Ayudantes',
+    description: 'Personas, entregas acumuladas y pagos.',
+    icon: UserCheck,
+    allowedRoles: ['admin', 'encargado'],
+    primary: false,
   },
   {
     id: 'finanzas',
     label: 'Finanzas',
+    pageTitle: 'Finanzas',
+    description: 'Balance general, gráficas y exportación.',
     icon: BarChart3,
     allowedRoles: ['admin'],
-    phaseLabel: 'Fase 4',
-    description:
-      'Tablero exclusivo del Dueño: ingresos, gastos, nómina, ganancia neta y exportación CSV/Excel.',
+    primary: false,
+  },
+  {
+    id: 'usuarios',
+    label: 'Equipo',
+    pageTitle: 'Equipo autorizado',
+    description: 'Quién puede entrar a la aplicación.',
+    icon: Users,
+    allowedRoles: ['admin'],
+    primary: false,
   },
 ];
 
@@ -90,74 +104,71 @@ export function AppShell() {
   const { profile, signOut } = useAuth();
   const role = profile?.role ?? 'operativo';
 
-  const visibleTabs = useMemo(
+  const allowedTabs = useMemo(
     () => ALL_TABS.filter((t) => t.allowedRoles.includes(role)),
     [role]
   );
 
+  const primaryTabs = useMemo(
+    () => allowedTabs.filter((t) => t.primary),
+    [allowedTabs]
+  );
+
+  const secondaryTabs = useMemo(
+    () => allowedTabs.filter((t) => !t.primary),
+    [allowedTabs]
+  );
+
   const [activeTab, setActiveTab] = useState<AppTab>('recoleccion');
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  const safeActiveTab =
-    activeTab === 'usuarios' && role === 'admin'
-      ? 'usuarios'
-      : visibleTabs.some((t) => t.id === activeTab)
-        ? activeTab
-        : (visibleTabs[0]?.id ?? 'recoleccion');
+  const safeActiveTab: AppTab = allowedTabs.some((t) => t.id === activeTab)
+    ? activeTab
+    : (allowedTabs[0]?.id ?? 'recoleccion');
 
-  const currentTabInfo = ALL_TABS.find((t) => t.id === safeActiveTab);
+  const currentTabInfo =
+    allowedTabs.find((t) => t.id === safeActiveTab) ?? allowedTabs[0];
+  const isSecondaryActive = secondaryTabs.some((t) => t.id === safeActiveTab);
+
+  const handleSelectTab = (tabId: AppTab) => {
+    setActiveTab(tabId);
+    setMoreOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
 
   return (
-    <div className="min-h-dvh bg-[#faf7f2] pb-24 text-stone-900">
-      <header className="sticky top-0 z-20 border-b border-emerald-900/20 bg-[#1b4332] px-4 py-3 text-[#faf7f2] shadow-xs">
-        <div className="mx-auto flex max-w-md items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#2d6a4f]">
-              <Coffee className="h-5 w-5 text-[#f4d3a1]" />
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold leading-tight">
-                {profile?.full_name || 'Usuario'}
-              </p>
-              <p className="text-[11px] font-medium text-[#b7e4c7]">
-                {ROLE_LABELS[role]}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {role === 'admin' && (
+    <div className="min-h-dvh bg-[#f4f5f3] text-[#111814]">
+      {/* Clean native-style top header */}
+      <header className="pt-safe sticky top-0 z-20 bg-[#f4f5f3]/92 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-md items-center justify-between gap-3 px-4">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {isSecondaryActive && (
               <button
                 type="button"
-                onClick={() =>
-                  setActiveTab(
-                    safeActiveTab === 'usuarios' ? 'recoleccion' : 'usuarios'
-                  )
-                }
-                aria-label="Gestionar equipo"
-                className={`flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-                  safeActiveTab === 'usuarios'
-                    ? 'bg-[#f4d3a1] text-[#1b4332]'
-                    : 'bg-[#2d6a4f] text-white active:bg-[#245540]'
-                }`}
+                onClick={() => handleSelectTab(primaryTabs[0]?.id ?? 'recoleccion')}
+                aria-label="Volver al inicio"
+                className="-ml-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#111814] active:bg-[#e6e9e4]"
               >
-                <Users className="h-4 w-4" />
-                Equipo
+                <ChevronLeft className="h-5 w-5" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => void signOut()}
-              aria-label="Cerrar sesión"
-              className="flex min-h-[40px] items-center gap-1 rounded-xl bg-[#143326] px-2.5 py-1.5 text-xs font-semibold text-[#d8f3dc] active:bg-black/30"
-            >
-              <LogOut className="h-4 w-4" />
-              Salir
-            </button>
+            <h1 className="truncate text-[22px] font-extrabold tracking-[-0.025em] text-[#111814]">
+              {currentTabInfo?.pageTitle ?? 'Pergamino'}
+            </h1>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-label="Abrir menú y cuenta"
+            className="flex shrink-0 items-center gap-2 rounded-full transition active:scale-95"
+          >
+            <AvatarInitials name={profile?.full_name || 'U'} size="sm" />
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-md px-4 pt-4">
+      <main className="main-bottom-pad mx-auto w-full max-w-md px-4 pt-1">
         {safeActiveTab === 'usuarios' && role === 'admin' ? (
           <UsersPanel />
         ) : safeActiveTab === 'recoleccion' ? (
@@ -175,76 +186,153 @@ export function AppShell() {
           <SalesPanel />
         ) : safeActiveTab === 'finanzas' && role === 'admin' ? (
           <FinancePanel />
-        ) : (
-          currentTabInfo && (
-            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-              <div className="flex items-center justify-between">
-                <span className="rounded-full bg-[#e9f5ee] px-2.5 py-1 text-xs font-semibold text-[#1b4332]">
-                  {currentTabInfo.phaseLabel}
-                </span>
-                <span className="text-xs font-medium text-stone-400">
-                  Rol activo: {ROLE_LABELS[role]}
-                </span>
-              </div>
-
-              <h1 className="mt-3 text-xl font-bold text-stone-900">
-                Módulo: {currentTabInfo.label}
-              </h1>
-              <p className="mt-2 text-sm text-stone-600">
-                {currentTabInfo.description}
-              </p>
-
-              <div className="mt-4 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs text-stone-600">
-                <p className="font-semibold text-stone-800">
-                  Próxima fase por activar
-                </p>
-                <p className="mt-1">
-                  Sesión iniciada correctamente. Este módulo se habilitará en la{' '}
-                  {currentTabInfo.phaseLabel}.
-                </p>
-              </div>
-            </section>
-          )
-        )}
+        ) : null}
       </main>
 
+      {/* Bottom navigation bar: max 4 primary tabs + Más */}
       <nav
         aria-label="Navegación principal"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-stone-200 bg-white/95 backdrop-blur"
+        className="pb-safe fixed inset-x-0 bottom-0 z-20 border-t border-[#e5e8e3] bg-white/95 backdrop-blur-md"
       >
         <div
-          className="mx-auto grid max-w-md"
+          className="mx-auto grid max-w-md px-1 pt-1.5"
           style={{
-            gridTemplateColumns: `repeat(${visibleTabs.length}, minmax(0, 1fr))`,
+            gridTemplateColumns: `repeat(${primaryTabs.length + 1}, minmax(0, 1fr))`,
           }}
         >
-          {visibleTabs.map((tab) => {
+          {primaryTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = safeActiveTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-[60px] flex-col items-center justify-center gap-1 px-0.5 py-2 font-semibold transition ${
-                  visibleTabs.length >= 6 ? 'text-[10px]' : 'text-[11px]'
-                } ${
-                  isActive
-                    ? 'text-[#1b4332]'
-                    : 'text-stone-400 active:text-stone-700'
-                }`}
+                onClick={() => handleSelectTab(tab.id)}
+                className="flex min-h-[54px] flex-col items-center justify-center gap-1 py-1 transition active:scale-95"
               >
-                <Icon
-                  className={`h-5 w-5 ${
-                    isActive ? 'text-[#1b4332]' : 'text-stone-400'
+                <span
+                  className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                    isActive ? 'bg-[#e6efe9] text-[#173c2d]' : 'text-[#7c8780]'
                   }`}
-                />
-                <span>{tab.label}</span>
+                >
+                  <Icon className="h-[20px] w-[20px]" />
+                </span>
+                <span
+                  className={`text-[11px] leading-none tracking-[-0.01em] ${
+                    isActive
+                      ? 'font-bold text-[#173c2d]'
+                      : 'font-medium text-[#6f7a73]'
+                  }`}
+                >
+                  {tab.label}
+                </span>
               </button>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            className="flex min-h-[54px] flex-col items-center justify-center gap-1 py-1 transition active:scale-95"
+          >
+            <span
+              className={`flex h-7 w-12 items-center justify-center rounded-full transition ${
+                isSecondaryActive || moreOpen
+                  ? 'bg-[#e6efe9] text-[#173c2d]'
+                  : 'text-[#7c8780]'
+              }`}
+            >
+              <MoreHorizontal className="h-[20px] w-[20px]" />
+            </span>
+            <span
+              className={`text-[11px] leading-none tracking-[-0.01em] ${
+                isSecondaryActive || moreOpen
+                  ? 'font-bold text-[#173c2d]'
+                  : 'font-medium text-[#6f7a73]'
+              }`}
+            >
+              Más
+            </span>
+          </button>
         </div>
       </nav>
+
+      {/* "Más" Bottom Sheet: profile, secondary modules & sign out */}
+      <BottomSheet
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        title="Menú"
+      >
+        <div className="space-y-4">
+          {/* Account header */}
+          <div className="flex items-center gap-3 rounded-2xl bg-[#f4f5f3] p-3.5">
+            <AvatarInitials name={profile?.full_name || 'Usuario'} size="lg" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[15px] font-bold text-[#111814]">
+                {profile?.full_name || 'Usuario'}
+              </p>
+              {profile?.email && (
+                <p className="truncate text-xs text-[#5a655e]">
+                  {profile.email}
+                </p>
+              )}
+              <span className="mt-1 inline-flex rounded-full bg-[#e6efe9] px-2 py-0.5 text-[11px] font-semibold text-[#173c2d]">
+                {ROLE_LABELS[role]}
+              </span>
+            </div>
+          </div>
+
+          {/* Secondary sections allowed for role */}
+          {secondaryTabs.length > 0 && (
+            <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#e8ebe6]">
+              {secondaryTabs.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = safeActiveTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSelectTab(tab.id)}
+                    className="flex min-h-[64px] w-full items-center gap-3.5 px-4 py-3 text-left transition active:bg-[#eceee9]"
+                  >
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        isActive
+                          ? 'bg-[#173c2d] text-white'
+                          : 'bg-white text-[#173c2d] shadow-[0_1px_2px_rgba(17,24,20,0.06)]'
+                      }`}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[15px] font-semibold text-[#111814]">
+                        {tab.pageTitle}
+                      </p>
+                      <p className="truncate text-xs text-[#5a655e]">
+                        {tab.description}
+                      </p>
+                    </div>
+                    <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#9aa39d]" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Sign out */}
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              void signOut();
+            }}
+            className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-50 px-4 py-3 text-sm font-semibold text-[#be123c] transition active:bg-rose-100"
+          >
+            <LogOut className="h-4.5 w-4.5" />
+            Cerrar sesión
+          </button>
+        </div>
+      </BottomSheet>
     </div>
   );
 }

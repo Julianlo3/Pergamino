@@ -4,7 +4,7 @@ import { useAuth } from '../contexts/AuthContext';
 
 function GoogleIcon() {
   return (
-    <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
       <path
         fill="#4285F4"
         d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
@@ -44,44 +44,49 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col justify-center bg-[#faf7f2] px-4 py-8">
+    <div className="flex min-h-dvh flex-col justify-between bg-[#f4f5f3] px-6 pt-safe pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <div />
+
       <div className="mx-auto w-full max-w-sm">
-        <div className="mb-6 flex flex-col items-center text-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#1b4332] shadow-md">
-            <Coffee className="h-9 w-9 text-[#f4d3a1]" />
+        <div className="mb-10 flex flex-col items-start">
+          <div className="flex h-14 w-14 items-center justify-center rounded-[18px] bg-[#173c2d] shadow-[0_10px_28px_rgba(23,60,45,0.22)]">
+            <Coffee className="h-7 w-7 text-[#f4d3a1]" />
           </div>
-          <h1 className="mt-4 text-3xl font-bold tracking-tight text-stone-900">
+
+          <h1 className="mt-6 text-[34px] font-extrabold leading-[1.08] tracking-[-0.03em] text-[#111814]">
             Pergamino
           </h1>
-          <p className="mt-1 text-sm text-stone-600">
-            Acceso privado solo para correos autorizados
+          <p className="mt-2.5 text-[15px] leading-relaxed text-[#5a655e]">
+            Lleva el control diario de recolección, café, gastos y ventas de tu
+            finca en un solo lugar.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-          {visibleError && (
-            <div className="mb-4 flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{visibleError}</span>
-            </div>
-          )}
+        {visibleError && (
+          <div className="mb-4 flex items-start gap-2.5 rounded-2xl bg-rose-50 px-4 py-3 text-[13px] leading-snug text-rose-800">
+            <AlertCircle className="mt-0.5 h-4.5 w-4.5 shrink-0 text-rose-600" />
+            <span>{visibleError}</span>
+          </div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => void handleGoogleLogin()}
-            disabled={googleLoading}
-            className="flex min-h-[54px] w-full items-center justify-center gap-3 rounded-xl border border-stone-300 bg-white px-4 py-3 text-base font-semibold text-stone-800 shadow-xs active:bg-stone-100 disabled:opacity-60"
-          >
-            <GoogleIcon />
-            {googleLoading ? 'Conectando con Google...' : 'Continuar con Google'}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => void handleGoogleLogin()}
+          disabled={googleLoading}
+          className="flex min-h-[56px] w-full items-center justify-center gap-3 rounded-[16px] bg-white px-5 py-3.5 text-[15px] font-semibold text-[#111814] shadow-[0_2px_12px_rgba(17,24,20,0.08)] ring-1 ring-[#e2e5e0] transition active:scale-[0.985] active:bg-[#f7f8f6] disabled:opacity-60"
+        >
+          <GoogleIcon />
+          {googleLoading ? 'Conectando...' : 'Continuar con Google'}
+        </button>
 
-        <p className="mt-5 text-center text-xs text-stone-500">
-          ¿Necesitas acceso? Pide al dueño de la finca que agregue tu correo a
-          la lista blanca.
+        <p className="mt-4 text-center text-xs text-[#7c8780]">
+          Solo cuentas autorizadas por el dueño de la finca.
         </p>
       </div>
+
+      <p className="text-center text-[11px] font-medium text-[#9aa39d]">
+        Pergamino · Gestión Cafetera
+      </p>
     </div>
   );
 }
