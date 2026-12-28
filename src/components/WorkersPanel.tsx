@@ -2,15 +2,12 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import {
   AlertCircle,
   Banknote,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Edit3,
   Phone,
   RefreshCw,
   RotateCcw,
   Search,
-  UserPlus,
+  SlidersHorizontal,
   Users,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -31,6 +28,13 @@ import {
   type Worker,
 } from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AvatarInitials } from './ui/AvatarInitials';
+import { BottomSheet } from './ui/BottomSheet';
+import { Fab } from './ui/Fab';
+import { FilterChips } from './ui/FilterChips';
+import { EmptyState, ListSkeleton } from './ui/ListStates';
+import { SegmentedControl } from './ui/SegmentedControl';
+import { Toast } from './ui/Toast';
 
 type PeriodFilter = 'today' | 'week' | 'month' | 'all';
 type StatusFilter = 'active' | 'all' | 'pending_pay';
@@ -69,23 +73,24 @@ export function WorkersPanel() {
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
   const [searchQuery, setSearchQuery] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // Alta nueva persona
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
 
-  // Detalle expandido por persona
-  const [expandedWorkerId, setExpandedWorkerId] = useState<string | null>(null);
+  // Detalle en sheet por persona
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'entregas' | 'pagos'>('entregas');
 
-  // Edición de persona
-  const [editingWorkerId, setEditingWorkerId] = useState<string | null>(null);
+  // Edición de persona en sheet
+  const [editingWorker, setEditingWorker] = useState<Worker | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editActive, setEditActive] = useState(true);
 
-  // Pago final a persona
+  // Pago final en sheet
   const [payingWorkerId, setPayingWorkerId] = useState<string | null>(null);
   const [selectedHarvestIds, setSelectedHarvestIds] = useState<string[]>([]);
   const [payDate, setPayDate] = useState(getBogotaToday());
@@ -169,7 +174,6 @@ export function WorkersPanel() {
     return payments.filter((p) => p.date >= periodStartDate);
   }, [payments, periodStartDate]);
 
-  // Estadísticas por persona
   const statsByWorker = useMemo(() => {
     const map = new Map<
       string,
@@ -240,7 +244,6 @@ export function WorkersPanel() {
     return map;
   }, [workers, harvests, periodHarvests, payments, periodPayments]);
 
-  // Totales globales del resumen superior
   const globalTotals = useMemo(() => {
     const activeCount = workers.filter((w) => w.active).length;
     const totalKilos = periodHarvests.reduce(
@@ -316,13 +319,14 @@ export function WorkersPanel() {
     setNewName('');
     setNewPhone('');
     setShowAddForm(false);
-    setFeedback(`"${cleanName}" agregado a Ayudante / Recolector.`);
+    setFeedback(`"${cleanName}" agregado.`);
     await fetchData();
   };
 
   const startEditWorker = (w: Worker) => {
+    setSelectedWorkerId(null);
     setPayingWorkerId(null);
-    setEditingWorkerId(w.id);
+    setEditingWorker(w);
     setEditName(w.name);
     setEditPhone(w.phone ?? '');
     setEditActive(w.active);
@@ -330,8 +334,25 @@ export function WorkersPanel() {
     setFeedback(null);
   };
 
+  const handleEditWorkerSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingWorker) return;
+    if (!editName.trim()) {
+      setError('El nombre no puede estar vacío.');
+      return;
+    }
+    setPendingConfirm({
+      kind: 'update_worker',
+      worker: editingWorker,
+      name: editName.trim(),
+      phone: editPhone.trim() || null,
+      active: editActive,
+    });
+  };
+
   const openPayWorker = (worker: Worker) => {
-    setEditingWorkerId(null);
+    setSelectedWorkerId(null);
+    setEditingWorker(null);
     setPayingWorkerId(worker.id);
     const pending = statsByWorker.get(worker.id)?.unpaidHarvests ?? [];
     setSelectedHarvestIds(pending.map((h) => h.id));
@@ -374,6 +395,9 @@ export function WorkersPanel() {
     await fetchData();
   };
 
+  const payingWorker = payingWorkerId
+    ? (workersMap.get(payingWorkerId) ?? null)
+    : null;
   const payingWorkerPending = useMemo(() => {
     if (!payingWorkerId) return [];
     return statsByWorker.get(payingWorkerId)?.unpaidHarvests ?? [];
@@ -412,7 +436,7 @@ export function WorkersPanel() {
       if (updateErr) {
         setError(`No se pudo actualizar: ${updateErr.message}`);
       } else {
-        setEditingWorkerId(null);
+        setEditingWorker(null);
         setFeedback(`"${pendingConfirm.name}" actualizado.`);
       }
     } else if (pendingConfirm.kind === 'pay_worker') {
@@ -441,7 +465,7 @@ export function WorkersPanel() {
         setError(`No se pudo anular el pago: ${rpcErr.message}`);
       } else {
         setFeedback(
-          `Pago a ${pendingConfirm.workerName} anulado. Sus entregas volvieron a Pendiente.`
+          `Pago a ${pendingConfirm.workerName} anulado. Entregas en pendiente.`
         );
       }
     }
@@ -462,14 +486,14 @@ export function WorkersPanel() {
     }
     if (pendingConfirm.kind === 'pay_worker') {
       return {
-        title: 'Confirmar pago final',
+        title: 'Confirmar pago',
         message: `¿Registrar pago de ${formatCOP(pendingConfirm.totalAmount)} a ${pendingConfirm.worker.name} (${PAYMENT_METHOD_LABELS[pendingConfirm.method]}) por ${pendingConfirm.harvestIds.length} ${pendingConfirm.harvestIds.length === 1 ? 'entrega' : 'entregas'}?`,
         danger: false,
       };
     }
     return {
       title: 'Anular pago',
-      message: `¿Anular el pago de ${formatCOP(pendingConfirm.payment.amount)} a ${pendingConfirm.workerName}? Las entregas volverán a quedar pendientes de pago.`,
+      message: `¿Anular el pago de ${formatCOP(pendingConfirm.payment.amount)} a ${pendingConfirm.workerName}? Las entregas volverán a pendiente.`,
       danger: true,
     };
   })();
@@ -481,728 +505,760 @@ export function WorkersPanel() {
         ? '7 días'
         : periodFilter === 'month'
           ? '30 días'
-          : 'Histórico';
+          : 'Todo';
+
+  const selectedWorker = selectedWorkerId
+    ? (workersMap.get(selectedWorkerId) ?? null)
+    : null;
+  const selectedStats = selectedWorker
+    ? statsByWorker.get(selectedWorker.id)
+    : null;
+
+  const anySheetOpen = showAddForm || editingWorker !== null || payingWorker !== null;
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-stone-900">
-            Ayudante / Recolector
-          </h1>
-          <p className="text-xs text-stone-600">
-            Personas, resumen de kilos recogidos, entregas y pagos.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setShowAddForm((v) => !v)}
-            className="flex min-h-[42px] items-center gap-1 rounded-xl bg-[#1b4332] px-3 py-2 text-xs font-bold text-white active:bg-[#143326]"
-          >
-            <UserPlus className="h-4 w-4" />
-            Nuevo
-          </button>
-          <button
-            type="button"
-            onClick={() => void fetchData()}
-            disabled={loading}
-            aria-label="Actualizar"
-            className="flex min-h-[42px] items-center justify-center rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-stone-700 active:bg-stone-100"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-        </div>
-      </div>
-
-      {/* Formulario nueva persona */}
-      {showAddForm && (
-        <form
-          onSubmit={handleAddWorker}
-          className="space-y-2.5 rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <p className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
-              <UserPlus className="h-4 w-4 text-[#1b4332]" />
-              Agregar ayudante / recolector
+      {/* Global summary card */}
+      <section className="rounded-[22px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
+        <div className="grid grid-cols-2 divide-x divide-[#edf0ec]">
+          <div className="pr-3">
+            <p className="text-xs font-medium text-[#5a655e]">
+              Kilos · {periodLabel}
             </p>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(false)}
-              className="text-xs font-semibold text-stone-500"
-            >
-              Cerrar
-            </button>
+            <p className="tabular-nums mt-1 text-[24px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+              {formatKilos(globalTotals.totalKilos)}
+            </p>
+            <p className="mt-1.5 text-xs text-[#7c8780]">
+              {globalTotals.activeCount} activos de {globalTotals.totalCount}
+            </p>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Nombre completo"
-              required
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-            />
-            <input
-              type="tel"
-              value={newPhone}
-              onChange={(e) => setNewPhone(e.target.value)}
-              placeholder="Teléfono / WhatsApp (opcional)"
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={saving}
-            className="min-h-[46px] w-full rounded-xl bg-[#1b4332] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-          >
-            Guardar persona
-          </button>
-        </form>
-      )}
 
-      {/* Tarjetas de resumen global */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="rounded-2xl border border-emerald-900/10 bg-[#1b4332] p-3.5 text-white shadow-xs">
-          <p className="text-[11px] font-medium text-[#b7e4c7]">
-            Kilos ({periodLabel})
-          </p>
-          <p className="mt-1 text-xl font-extrabold">
-            {formatKilos(globalTotals.totalKilos)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-[#d8f3dc]">
-            {globalTotals.activeCount} activas de {globalTotals.totalCount}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-          <p className="text-[11px] font-medium text-stone-500">
-            Pendiente por pagar
-          </p>
-          <p className="mt-1 text-xl font-extrabold text-amber-700">
-            {formatCOP(globalTotals.pendingAmount)}
-          </p>
-          <p className="mt-0.5 text-[11px] text-stone-500">
-            {formatKilos(globalTotals.pendingKilos)} · Pagado ({periodLabel}):{' '}
-            {formatCOP(globalTotals.totalPaid)}
-          </p>
-        </div>
-      </div>
-
-      {/* Filtros de periodo, estado y búsqueda */}
-      <section className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-        <div className="flex flex-wrap gap-1.5">
-          {(
-            [
-              ['today', 'Hoy'],
-              ['week', '7 días'],
-              ['month', '30 días'],
-              ['all', 'Todo'],
-            ] as [PeriodFilter, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setPeriodFilter(key)}
-              className={`min-h-[36px] rounded-xl px-3 py-1 text-xs font-semibold transition ${
-                periodFilter === key
-                  ? 'bg-[#1b4332] text-white'
-                  : 'bg-stone-100 text-stone-700'
+          <div className="pl-4">
+            <p className="text-xs font-medium text-[#5a655e]">Por pagar</p>
+            <p
+              className={`tabular-nums mt-1 text-[22px] font-extrabold leading-none tracking-[-0.03em] ${
+                globalTotals.pendingAmount > 0
+                  ? 'text-[#b45309]'
+                  : 'text-[#0f6a44]'
               }`}
             >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar nombre o teléfono..."
-              className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-stone-50 py-1.5 pr-3 pl-9 text-xs"
-            />
+              {formatCOP(globalTotals.pendingAmount)}
+            </p>
+            <p className="tabular-nums mt-1.5 truncate text-xs text-[#7c8780]">
+              Pagado {formatCOP(globalTotals.totalPaid)}
+            </p>
           </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-            className="min-h-[42px] rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-          >
-            <option value="active">Solo activas</option>
-            <option value="pending_pay">Con pago pendiente</option>
-            <option value="all">Todas (incluye inactivas)</option>
-          </select>
         </div>
       </section>
 
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
+      {/* Search bar */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#7c8780]" />
+        <input
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Buscar por nombre o teléfono"
+          className="min-h-[44px] w-full rounded-full bg-white py-2 pr-4 pl-10 text-sm text-[#111814] shadow-[0_1px_2px_rgba(17,24,20,0.04)] ring-1 ring-[#e4e7e3] outline-none focus:ring-[#173c2d]"
+        />
+      </div>
 
-      {feedback && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
+      {/* Period chips & filters */}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <FilterChips
+            options={[
+              { value: 'today', label: 'Hoy' },
+              { value: 'week', label: '7 días' },
+              { value: 'month', label: '30 días' },
+              { value: 'all', label: 'Todo' },
+            ]}
+            value={periodFilter}
+            onChange={setPeriodFilter}
+          />
         </div>
-      )}
 
-      {/* Listado de personas */}
+        <button
+          type="button"
+          onClick={() => setFiltersOpen(true)}
+          aria-label="Filtrar personas"
+          className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 ${
+            statusFilter !== 'active'
+              ? 'bg-[#173c2d] text-white'
+              : 'bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0]'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void fetchData()}
+          disabled={loading}
+          aria-label="Actualizar"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+      </div>
+
+      {/* Workers inset list (Khatabook/Monzo-inspired) */}
       {loading ? (
-        <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Cargando personas y resúmenes...
-        </div>
+        <ListSkeleton rows={4} />
       ) : filteredWorkers.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          <Users className="mx-auto mb-2 h-6 w-6 text-stone-400" />
-          No hay personas que coincidan con el filtro.
-        </div>
+        <EmptyState
+          icon={Users}
+          title="Sin personas aquí"
+          description="No hay ayudantes para este filtro. Toca «Nuevo» para agregar uno."
+        />
       ) : (
-        <div className="space-y-3">
+        <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
           {filteredWorkers.map((worker) => {
             const s = statsByWorker.get(worker.id);
-            const pending = s?.unpaidHarvests ?? [];
             const periodKilos = s?.periodKilos ?? 0;
-            const periodDeliveries = s?.periodDeliveries ?? 0;
-            const periodPaid = s?.periodPaid ?? 0;
             const unpaidAmount = s?.unpaidAmount ?? 0;
             const unpaidKilos = s?.unpaidKilos ?? 0;
-            const allHarvests = s?.allHarvests ?? [];
-            const allPayments = s?.allPayments ?? [];
-
-            const isExpanded = expandedWorkerId === worker.id;
-            const isEditing = editingWorkerId === worker.id;
-            const isPaying = payingWorkerId === worker.id;
 
             return (
-              <article
+              <button
                 key={worker.id}
-                className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+                type="button"
+                onClick={() => {
+                  setSelectedWorkerId(worker.id);
+                  setDetailTab('entregas');
+                }}
+                className="flex min-h-[70px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
               >
-                {/* Cabecera de la persona */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className="truncate text-base font-bold text-stone-900">
-                        {worker.name}
-                      </h2>
-                      {!worker.active && (
-                        <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                          Inactivo
-                        </span>
-                      )}
-                    </div>
+                <AvatarInitials
+                  name={worker.name}
+                  size="md"
+                  muted={!worker.active}
+                />
 
-                    {worker.phone ? (
-                      <a
-                        href={`tel:${worker.phone}`}
-                        className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-[#1b4332]"
-                      >
-                        <Phone className="h-3.5 w-3.5" />
-                        {worker.phone}
-                      </a>
-                    ) : (
-                      <p className="mt-0.5 text-xs text-stone-400">
-                        Sin teléfono
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="text-right">
-                    <p
-                      className={`text-base font-extrabold ${
-                        unpaidAmount > 0 ? 'text-amber-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      {unpaidAmount > 0 ? formatCOP(unpaidAmount) : 'Al día'}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-[15px] font-semibold text-[#111814]">
+                      {worker.name}
                     </p>
-                    <p className="text-[11px] text-stone-500">
-                      {unpaidAmount > 0
-                        ? `${formatKilos(unpaidKilos)} por pagar`
-                        : s?.lastDate
-                          ? `Última: ${formatDateShort(s.lastDate)}`
-                          : 'Sin entregas'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Mini resumen de kilos y pagos */}
-                <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-stone-50 p-2.5 text-center">
-                  <div>
-                    <p className="text-[10px] font-medium text-stone-500">
-                      Kilos ({periodLabel})
-                    </p>
-                    <p className="text-xs font-extrabold text-stone-900">
-                      {formatKilos(periodKilos)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-medium text-stone-500">
-                      Entregas
-                    </p>
-                    <p className="text-xs font-extrabold text-stone-900">
-                      {periodDeliveries}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] font-medium text-stone-500">
-                      Pagado ({periodLabel})
-                    </p>
-                    <p className="text-xs font-extrabold text-[#1b4332]">
-                      {formatCOP(periodPaid)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Botones principales */}
-                {!isEditing && !isPaying && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {pending.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => openPayWorker(worker)}
-                        className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1b4332] px-3 py-1.5 text-xs font-bold text-white active:bg-[#143326]"
-                      >
-                        <Banknote className="h-4 w-4" />
-                        Pagar ({pending.length})
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setExpandedWorkerId(isExpanded ? null : worker.id);
-                        setDetailTab('entregas');
-                      }}
-                      className="flex min-h-[42px] flex-1 items-center justify-center gap-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-                    >
-                      {isExpanded ? (
-                        <>
-                          <ChevronUp className="h-4 w-4" />
-                          Ocultar detalle
-                        </>
-                      ) : (
-                        <>
-                          <ChevronDown className="h-4 w-4" />
-                          Ver detalle
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => startEditWorker(worker)}
-                      aria-label={`Editar ${worker.name}`}
-                      className="flex min-h-[42px] items-center justify-center rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-stone-700 active:bg-stone-100"
-                    >
-                      <Edit3 className="h-4 w-4" />
-                    </button>
-                  </div>
-                )}
-
-                {/* Panel editar persona */}
-                {isEditing && (
-                  <div className="mt-3 space-y-2.5 border-t border-stone-100 pt-3">
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      placeholder="Nombre"
-                      className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-                    />
-                    <input
-                      type="tel"
-                      value={editPhone}
-                      onChange={(e) => setEditPhone(e.target.value)}
-                      placeholder="Teléfono"
-                      className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-                    />
-                    <label className="flex min-h-[44px] items-center justify-between rounded-xl border border-stone-200 px-3 py-2 text-sm">
-                      <span className="font-medium text-stone-800">
-                        Persona activa
+                    {!worker.active && (
+                      <span className="shrink-0 rounded-full bg-[#eceee9] px-2 py-0.5 text-[10px] font-semibold text-[#69746d]">
+                        Inactivo
                       </span>
-                      <input
-                        type="checkbox"
-                        checked={editActive}
-                        onChange={(e) => setEditActive(e.target.checked)}
-                        className="h-5 w-5 accent-[#1b4332]"
-                      />
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingWorkerId(null)}
-                        className="min-h-[44px] rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!editName.trim()) {
-                            setError('El nombre no puede estar vacío.');
-                            return;
-                          }
-                          setPendingConfirm({
-                            kind: 'update_worker',
-                            worker,
-                            name: editName.trim(),
-                            phone: editPhone.trim() || null,
-                            active: editActive,
-                          });
-                        }}
-                        className="min-h-[44px] rounded-xl bg-[#1b4332] text-xs font-bold text-white"
-                      >
-                        Guardar
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Panel de pago final */}
-                {isPaying && (
-                  <div className="mt-3 space-y-3 border-t border-stone-100 pt-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-xs font-bold text-stone-800">
-                        Selecciona entregas a pagar
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setPayingWorkerId(null)}
-                        className="text-xs font-semibold text-stone-500"
-                      >
-                        Cerrar
-                      </button>
-                    </div>
-
-                    <div className="max-h-56 space-y-2 overflow-y-auto rounded-xl bg-stone-50 p-2">
-                      {pending.map((h) => {
-                        const checked = selectedHarvestIds.includes(h.id);
-                        const zeroRate = Number(h.rate_per_kilo ?? 0) <= 0;
-                        return (
-                          <div
-                            key={h.id}
-                            className="rounded-xl border border-stone-200 bg-white p-2.5 text-xs"
-                          >
-                            <label className="flex cursor-pointer items-center justify-between gap-2">
-                              <span className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleHarvest(h.id)}
-                                  className="h-4 w-4 accent-[#1b4332]"
-                                />
-                                <span>
-                                  <strong>{formatKilos(h.kilos)}</strong> ·{' '}
-                                  {formatDateShort(h.date)}
-                                  <span className="block text-[11px] text-stone-500">
-                                    Tarifa: {formatCOP(h.rate_per_kilo)}/kg
-                                  </span>
-                                </span>
-                              </span>
-                              <span className="font-bold text-stone-900">
-                                {formatCOP(h.total_to_pay)}
-                              </span>
-                            </label>
-
-                            {zeroRate && (
-                              <div className="mt-2 flex items-center gap-1.5 border-t border-amber-100 pt-2">
-                                <input
-                                  type="number"
-                                  inputMode="numeric"
-                                  min="0"
-                                  step="any"
-                                  value={rateDrafts[h.id] ?? ''}
-                                  onChange={(e) =>
-                                    setRateDrafts((prev) => ({
-                                      ...prev,
-                                      [h.id]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="Tarifa COP/kg"
-                                  className="min-h-[36px] flex-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-xs"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSaveInlineRate(h)}
-                                  className="min-h-[36px] rounded-lg bg-amber-700 px-2.5 text-[11px] font-bold text-white"
-                                >
-                                  Fijar tarifa
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {selectedZeroRateCount > 0 && (
-                      <p className="text-xs font-medium text-amber-800">
-                        Hay {selectedZeroRateCount} entrega(s) con tarifa $0.
-                        Fija la tarifa antes de pagar si corresponde.
-                      </p>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-stone-600">
-                          Fecha de pago
-                        </label>
-                        <input
-                          type="date"
-                          value={payDate}
-                          onChange={(e) => setPayDate(e.target.value)}
-                          className="min-h-[42px] w-full rounded-xl border border-stone-300 px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-stone-600">
-                          Medio de pago
-                        </label>
-                        <select
-                          value={payMethod}
-                          onChange={(e) =>
-                            setPayMethod(e.target.value as PaymentMethod)
-                          }
-                          className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
-                        >
-                          <option value="efectivo">Efectivo</option>
-                          <option value="transferencia">Transferencia</option>
-                          <option value="otro">Otro</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <input
-                      type="text"
-                      value={payNotes}
-                      onChange={(e) => setPayNotes(e.target.value)}
-                      placeholder="Notas del pago (opcional)"
-                      className="min-h-[42px] w-full rounded-xl border border-stone-300 px-3 py-1.5 text-xs"
-                    />
-
-                    <button
-                      type="button"
-                      disabled={
-                        selectedHarvestIds.length === 0 || selectedPayTotal <= 0
-                      }
-                      onClick={() =>
-                        setPendingConfirm({
-                          kind: 'pay_worker',
-                          worker,
-                          harvestIds: selectedHarvestIds,
-                          totalAmount: selectedPayTotal,
-                          date: payDate || getBogotaToday(),
-                          method: payMethod,
-                          notes: payNotes.trim() || null,
-                        })
-                      }
-                      className="min-h-[48px] w-full rounded-xl bg-[#1b4332] px-4 py-2 text-sm font-bold text-white disabled:opacity-45"
-                    >
-                      Pagar {formatCOP(selectedPayTotal)}
-                    </button>
-                  </div>
-                )}
-
-                {/* Detalle expandible de entregas y pagos de la persona */}
-                {isExpanded && !isEditing && !isPaying && (
-                  <div className="mt-3 space-y-2.5 border-t border-stone-100 pt-3">
-                    <div className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1 text-xs font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => setDetailTab('entregas')}
-                        className={`min-h-[34px] rounded-lg ${
-                          detailTab === 'entregas'
-                            ? 'bg-white text-[#1b4332] shadow-xs'
-                            : 'text-stone-600'
-                        }`}
-                      >
-                        Entregas ({allHarvests.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDetailTab('pagos')}
-                        className={`min-h-[34px] rounded-lg ${
-                          detailTab === 'pagos'
-                            ? 'bg-white text-[#1b4332] shadow-xs'
-                            : 'text-stone-600'
-                        }`}
-                      >
-                        Pagos ({allPayments.length})
-                      </button>
-                    </div>
-
-                    {detailTab === 'entregas' ? (
-                      allHarvests.length === 0 ? (
-                        <p className="py-3 text-center text-xs text-stone-500">
-                          Aún no registra entregas de café.
-                        </p>
-                      ) : (
-                        <div className="max-h-60 space-y-1.5 overflow-y-auto">
-                          {allHarvests.map((h) => {
-                            const lotName = h.lot_id
-                              ? lotsMap.get(h.lot_id)?.name
-                              : null;
-                            return (
-                              <div
-                                key={h.id}
-                                className="flex items-center justify-between gap-2 rounded-xl bg-stone-50 px-3 py-2 text-xs"
-                              >
-                                <div className="min-w-0">
-                                  <p className="font-semibold text-stone-800">
-                                    {formatDateShort(h.date)} · {h.coffee_type}
-                                    {lotName ? ` · ${lotName}` : ''}
-                                  </p>
-                                  <p className="text-[11px] text-stone-500">
-                                    {formatKilos(h.kilos)} ×{' '}
-                                    {formatCOP(h.rate_per_kilo)}/kg
-                                  </p>
-                                </div>
-                                <div className="text-right">
-                                  <p className="font-bold text-stone-900">
-                                    {formatCOP(h.total_to_pay)}
-                                  </p>
-                                  <span
-                                    className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      h.paid
-                                        ? 'bg-emerald-100 text-emerald-800'
-                                        : 'bg-amber-100 text-amber-800'
-                                    }`}
-                                  >
-                                    {h.paid ? 'Pagado' : 'Pendiente'}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )
-                    ) : allPayments.length === 0 ? (
-                      <p className="py-3 text-center text-xs text-stone-500">
-                        Aún no tiene pagos registrados.
-                      </p>
-                    ) : (
-                      <div className="max-h-60 space-y-1.5 overflow-y-auto">
-                        {allPayments.map((p) => (
-                          <div
-                            key={p.id}
-                            className="flex items-center justify-between gap-2 rounded-xl bg-stone-50 px-3 py-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-semibold text-stone-800">
-                                {formatDateShort(p.date)} ·{' '}
-                                {PAYMENT_METHOD_LABELS[p.payment_method]}
-                              </p>
-                              {p.notes && (
-                                <p className="truncate text-[11px] text-stone-500">
-                                  {p.notes}
-                                </p>
-                              )}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-2">
-                              <span className="font-bold text-[#1b4332]">
-                                {formatCOP(p.amount)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPendingConfirm({
-                                    kind: 'revert_payment',
-                                    payment: p,
-                                    workerName: worker.name,
-                                  })
-                                }
-                                title="Anular pago"
-                                aria-label={`Anular pago de ${worker.name}`}
-                                className="flex min-h-[32px] items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-2 text-rose-700 active:bg-rose-100"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
                     )}
                   </div>
-                )}
-              </article>
+                  <p className="tabular-nums mt-0.5 truncate text-xs text-[#69746d]">
+                    {formatKilos(periodKilos)}
+                    {s?.lastDate ? ` · Últ. ${formatDateShort(s.lastDate)}` : ''}
+                  </p>
+                </div>
+
+                <div className="shrink-0 text-right">
+                  <p
+                    className={`tabular-nums text-[15px] font-bold ${
+                      unpaidAmount > 0 ? 'text-[#b45309]' : 'text-[#0f6a44]'
+                    }`}
+                  >
+                    {unpaidAmount > 0 ? formatCOP(unpaidAmount) : 'Al día'}
+                  </p>
+                  {unpaidAmount > 0 && (
+                    <p className="tabular-nums mt-0.5 text-[11px] text-[#7c8780]">
+                      {formatKilos(unpaidKilos)} pend.
+                    </p>
+                  )}
+                </div>
+              </button>
             );
           })}
         </div>
       )}
 
-      {/* Historial reciente de pagos */}
-      <section className="space-y-2.5 pt-2">
-        <h3 className="text-sm font-bold text-stone-900">
-          Últimos pagos realizados ({periodPayments.length})
-        </h3>
-
-        {periodPayments.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-5 text-center text-xs text-stone-500">
-            No hay pagos registrados en este período.
-          </div>
-        ) : (
-          periodPayments.slice(0, 20).map((p) => {
-            const wName = workersMap.get(p.worker_id)?.name ?? 'Recolector';
-            return (
-              <div
-                key={p.id}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-bold text-stone-900">
-                    {wName}
-                  </p>
-                  <p className="text-xs text-stone-500">
-                    {formatDateShort(p.date)} ·{' '}
-                    {PAYMENT_METHOD_LABELS[p.payment_method]}
-                  </p>
-                  {p.notes && (
-                    <p className="mt-0.5 truncate text-[11px] text-stone-500">
-                      {p.notes}
+      {/* Recent payments list */}
+      {periodPayments.length > 0 && (
+        <section className="pt-2">
+          <h2 className="mb-2 px-1 text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+            Últimos pagos ({periodPayments.length})
+          </h2>
+          <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
+            {periodPayments.slice(0, 15).map((p) => {
+              const wName = workersMap.get(p.worker_id)?.name ?? 'Ayudante';
+              return (
+                <div
+                  key={p.id}
+                  className="flex min-h-[64px] items-center gap-3 px-4 py-3"
+                >
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#e6efe9] text-[#173c2d]">
+                    <Banknote className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[#111814]">
+                      {wName}
                     </p>
+                    <p className="truncate text-xs text-[#69746d]">
+                      {formatDateShort(p.date)} ·{' '}
+                      {PAYMENT_METHOD_LABELS[p.payment_method]}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="tabular-nums text-sm font-bold text-[#111814]">
+                      {formatCOP(p.amount)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingConfirm({
+                          kind: 'revert_payment',
+                          payment: p,
+                          workerName: wName,
+                        })
+                      }
+                      aria-label={`Anular pago de ${wName}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-[#be123c] active:bg-rose-100"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <Fab
+        label="Nuevo"
+        onClick={() => {
+          setError(null);
+          setShowAddForm(true);
+        }}
+      />
+
+      {/* Status filter sheet */}
+      <BottomSheet
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        title="Mostrar personas"
+      >
+        <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9]">
+          {(
+            [
+              ['active', 'Solo activas'],
+              ['pending_pay', 'Con pago pendiente'],
+              ['all', 'Todas (incluye inactivas)'],
+            ] as [StatusFilter, string][]
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => {
+                setStatusFilter(val);
+                setFiltersOpen(false);
+              }}
+              className={`flex min-h-[52px] w-full items-center justify-between px-4 text-left text-sm ${
+                statusFilter === val
+                  ? 'font-bold text-[#173c2d]'
+                  : 'font-medium text-[#434e47]'
+              }`}
+            >
+              <span>{label}</span>
+              {statusFilter === val && (
+                <span className="h-2.5 w-2.5 rounded-full bg-[#173c2d]" />
+              )}
+            </button>
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* Worker Detail Bottom Sheet */}
+      <BottomSheet
+        open={selectedWorker !== null}
+        onClose={() => setSelectedWorkerId(null)}
+        title={selectedWorker?.name ?? 'Ayudante'}
+        subtitle={
+          selectedWorker?.phone
+            ? selectedWorker.phone
+            : selectedWorker?.active
+              ? 'Activo'
+              : 'Inactivo'
+        }
+        headerAction={
+          selectedWorker && (
+            <button
+              type="button"
+              onClick={() => startEditWorker(selectedWorker)}
+              aria-label="Editar persona"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f1f3f0] text-[#434e47] active:bg-[#e4e7e2]"
+            >
+              <Edit3 className="h-4 w-4" />
+            </button>
+          )
+        }
+        fullHeight
+        footer={
+          selectedWorker && (selectedStats?.unpaidHarvests.length ?? 0) > 0 ? (
+            <button
+              type="button"
+              onClick={() => openPayWorker(selectedWorker)}
+              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21]"
+            >
+              <Banknote className="h-4.5 w-4.5" />
+              Pagar {formatCOP(selectedStats?.unpaidAmount ?? 0)}
+            </button>
+          ) : undefined
+        }
+      >
+        {selectedWorker && selectedStats && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-3 rounded-2xl bg-[#f4f5f3] p-3.5">
+              <AvatarInitials
+                name={selectedWorker.name}
+                size="lg"
+                muted={!selectedWorker.active}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-[#5a655e]">
+                  Por pagar ahora
+                </p>
+                <p
+                  className={`tabular-nums text-2xl font-extrabold leading-tight ${
+                    selectedStats.unpaidAmount > 0
+                      ? 'text-[#b45309]'
+                      : 'text-[#0f6a44]'
+                  }`}
+                >
+                  {selectedStats.unpaidAmount > 0
+                    ? formatCOP(selectedStats.unpaidAmount)
+                    : 'Al día'}
+                </p>
+              </div>
+              {selectedWorker.phone && (
+                <a
+                  href={`tel:${selectedWorker.phone}`}
+                  aria-label="Llamar"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#173c2d] shadow-[0_1px_2px_rgba(17,24,20,0.06)]"
+                >
+                  <Phone className="h-4.5 w-4.5" />
+                </a>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 divide-x divide-[#edf0ec] rounded-2xl bg-[#f8f9f7] py-3 text-center">
+              <div>
+                <p className="text-[11px] text-[#69746d]">
+                  Kilos ({periodLabel})
+                </p>
+                <p className="tabular-nums mt-0.5 text-sm font-bold text-[#111814]">
+                  {formatKilos(selectedStats.periodKilos)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#69746d]">Entregas</p>
+                <p className="tabular-nums mt-0.5 text-sm font-bold text-[#111814]">
+                  {selectedStats.periodDeliveries}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-[#69746d]">Pagado</p>
+                <p className="tabular-nums mt-0.5 text-sm font-bold text-[#0f6a44]">
+                  {formatCOP(selectedStats.periodPaid)}
+                </p>
+              </div>
+            </div>
+
+            <SegmentedControl
+              size="sm"
+              options={[
+                {
+                  value: 'entregas',
+                  label: `Entregas (${selectedStats.allHarvests.length})`,
+                },
+                {
+                  value: 'pagos',
+                  label: `Pagos (${selectedStats.allPayments.length})`,
+                },
+              ]}
+              value={detailTab}
+              onChange={setDetailTab}
+            />
+
+            {detailTab === 'entregas' ? (
+              selectedStats.allHarvests.length === 0 ? (
+                <p className="py-6 text-center text-xs text-[#7c8780]">
+                  Aún no registra entregas de café.
+                </p>
+              ) : (
+                <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9]">
+                  {selectedStats.allHarvests.map((h) => {
+                    const lotName = h.lot_id
+                      ? lotsMap.get(h.lot_id)?.name
+                      : null;
+                    return (
+                      <div
+                        key={h.id}
+                        className="flex items-center justify-between gap-2 px-3.5 py-3 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#111814]">
+                            {formatDateShort(h.date)} · {h.coffee_type}
+                            {lotName ? ` · ${lotName}` : ''}
+                          </p>
+                          <p className="tabular-nums mt-0.5 text-[11px] text-[#69746d]">
+                            {formatKilos(h.kilos)} × {formatCOP(h.rate_per_kilo)}
+                            /kg
+                          </p>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <p className="tabular-nums font-bold text-[#111814]">
+                            {formatCOP(h.total_to_pay)}
+                          </p>
+                          <span
+                            className={`mt-0.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              h.paid
+                                ? 'bg-[#e1f3ea] text-[#0f6a44]'
+                                : 'bg-amber-100 text-[#92400e]'
+                            }`}
+                          >
+                            {h.paid ? 'Pagado' : 'Pendiente'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            ) : selectedStats.allPayments.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[#7c8780]">
+                Aún no tiene pagos registrados.
+              </p>
+            ) : (
+              <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9]">
+                {selectedStats.allPayments.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 px-3.5 py-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#111814]">
+                        {formatDateShort(p.date)} ·{' '}
+                        {PAYMENT_METHOD_LABELS[p.payment_method]}
+                      </p>
+                      {p.notes && (
+                        <p className="mt-0.5 truncate text-[11px] text-[#69746d]">
+                          {p.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className="tabular-nums font-bold text-[#173c2d]">
+                        {formatCOP(p.amount)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingConfirm({
+                            kind: 'revert_payment',
+                            payment: p,
+                            workerName: selectedWorker.name,
+                          })
+                        }
+                        aria-label={`Anular pago de ${selectedWorker.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-[#be123c] active:bg-rose-100"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Pay Worker Bottom Sheet */}
+      <BottomSheet
+        open={payingWorker !== null}
+        onClose={() => {
+          setPayingWorkerId(null);
+          setError(null);
+        }}
+        title={payingWorker ? `Pagar a ${payingWorker.name}` : 'Registrar pago'}
+        subtitle="Selecciona las entregas que vas a pagar"
+        fullHeight
+        footer={
+          payingWorker && (
+            <button
+              type="button"
+              disabled={selectedHarvestIds.length === 0 || selectedPayTotal <= 0}
+              onClick={() =>
+                setPendingConfirm({
+                  kind: 'pay_worker',
+                  worker: payingWorker,
+                  harvestIds: selectedHarvestIds,
+                  totalAmount: selectedPayTotal,
+                  date: payDate || getBogotaToday(),
+                  method: payMethod,
+                  notes: payNotes.trim() || null,
+                })
+              }
+              className="tabular-nums flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-40"
+            >
+              Pagar {formatCOP(selectedPayTotal)}
+            </button>
+          )
+        }
+      >
+        <div className="space-y-4">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="max-h-60 space-y-2 overflow-y-auto rounded-2xl bg-[#f4f5f3] p-2">
+            {payingWorkerPending.map((h) => {
+              const checked = selectedHarvestIds.includes(h.id);
+              const zeroRate = Number(h.rate_per_kilo ?? 0) <= 0;
+              return (
+                <div
+                  key={h.id}
+                  className="rounded-xl bg-white p-3 text-xs"
+                >
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <span className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleHarvest(h.id)}
+                        className="h-4.5 w-4.5 accent-[#173c2d]"
+                      />
+                      <span>
+                        <strong className="tabular-nums text-[13px] text-[#111814]">
+                          {formatKilos(h.kilos)}
+                        </strong>{' '}
+                        <span className="text-[#69746d]">
+                          · {formatDateShort(h.date)}
+                        </span>
+                        <span className="tabular-nums block text-[11px] text-[#7c8780]">
+                          Tarifa: {formatCOP(h.rate_per_kilo)}/kg
+                        </span>
+                      </span>
+                    </span>
+                    <span className="tabular-nums text-sm font-bold text-[#111814]">
+                      {formatCOP(h.total_to_pay)}
+                    </span>
+                  </label>
+
+                  {zeroRate && (
+                    <div className="mt-2.5 flex items-center gap-2 border-t border-amber-100 pt-2.5">
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="any"
+                        value={rateDrafts[h.id] ?? ''}
+                        onChange={(e) =>
+                          setRateDrafts((prev) => ({
+                            ...prev,
+                            [h.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Tarifa COP/kg"
+                        className="min-h-[38px] flex-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveInlineRate(h)}
+                        className="min-h-[38px] rounded-xl bg-amber-700 px-3 text-[11px] font-bold text-white"
+                      >
+                        Fijar tarifa
+                      </button>
+                    </div>
                   )}
                 </div>
+              );
+            })}
+          </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-sm font-extrabold text-[#1b4332]">
-                    {formatCOP(p.amount)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPendingConfirm({
-                        kind: 'revert_payment',
-                        payment: p,
-                        workerName: wName,
-                      })
-                    }
-                    title="Anular pago"
-                    aria-label={`Anular pago de ${wName}`}
-                    className="flex min-h-[38px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-2.5 text-rose-700 active:bg-rose-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </section>
+          {selectedZeroRateCount > 0 && (
+            <p className="text-xs font-medium text-amber-800">
+              Hay {selectedZeroRateCount} entrega(s) con tarifa $0. Fija la
+              tarifa antes de pagar si corresponde.
+            </p>
+          )}
+
+          <div>
+            <label className="field-label">Fecha de pago</label>
+            <input
+              type="date"
+              value={payDate}
+              onChange={(e) => setPayDate(e.target.value)}
+              className="field-base text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Medio de pago</label>
+            <SegmentedControl
+              size="sm"
+              options={[
+                { value: 'efectivo', label: 'Efectivo' },
+                { value: 'transferencia', label: 'Transferencia' },
+                { value: 'otro', label: 'Otro' },
+              ]}
+              value={payMethod}
+              onChange={(val) => setPayMethod(val as PaymentMethod)}
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Notas (opcional)</label>
+            <input
+              type="text"
+              value={payNotes}
+              onChange={(e) => setPayNotes(e.target.value)}
+              placeholder="Detalle del pago"
+              className="field-base text-sm"
+            />
+          </div>
+        </div>
+      </BottomSheet>
+
+      {/* Add Worker Bottom Sheet */}
+      <BottomSheet
+        open={showAddForm}
+        onClose={() => {
+          setShowAddForm(false);
+          setError(null);
+        }}
+        title="Nuevo ayudante"
+        footer={
+          <button
+            type="submit"
+            form="add-worker-form"
+            disabled={saving}
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-50"
+          >
+            {saving ? 'Guardando...' : 'Guardar persona'}
+          </button>
+        }
+      >
+        <form
+          id="add-worker-form"
+          onSubmit={handleAddWorker}
+          className="space-y-4"
+        >
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="field-label">Nombre completo</label>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Ej. Carlos Pérez"
+              required
+              className="field-base text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Teléfono / WhatsApp (opcional)</label>
+            <input
+              type="tel"
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+              placeholder="Ej. 300 123 4567"
+              className="field-base text-sm"
+            />
+          </div>
+        </form>
+      </BottomSheet>
+
+      {/* Edit Worker Bottom Sheet */}
+      <BottomSheet
+        open={editingWorker !== null}
+        onClose={() => {
+          setEditingWorker(null);
+          setError(null);
+        }}
+        title={editingWorker?.name ?? 'Editar persona'}
+        footer={
+          <button
+            type="submit"
+            form="edit-worker-form"
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21]"
+          >
+            Guardar cambios
+          </button>
+        }
+      >
+        <form
+          id="edit-worker-form"
+          onSubmit={handleEditWorkerSubmit}
+          className="space-y-4"
+        >
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="field-label">Nombre</label>
+            <input
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              required
+              className="field-base text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="field-label">Teléfono</label>
+            <input
+              type="tel"
+              value={editPhone}
+              onChange={(e) => setEditPhone(e.target.value)}
+              placeholder="Opcional"
+              className="field-base text-sm"
+            />
+          </div>
+
+          <label className="flex min-h-[50px] cursor-pointer items-center justify-between rounded-2xl bg-[#f4f5f3] px-4 text-sm">
+            <span className="font-medium text-[#111814]">Persona activa</span>
+            <input
+              type="checkbox"
+              checked={editActive}
+              onChange={(e) => setEditActive(e.target.checked)}
+              className="h-5 w-5 accent-[#173c2d]"
+            />
+          </label>
+        </form>
+      </BottomSheet>
+
+      <Toast
+        message={feedback ?? (!anySheetOpen ? error : null)}
+        tone={feedback ? 'success' : 'error'}
+        onDismiss={() => {
+          setFeedback(null);
+          if (!anySheetOpen) setError(null);
+        }}
+      />
 
       <ConfirmDialog
         open={pendingConfirm !== null}
         title={confirmCopy.title}
         message={confirmCopy.message}
-        confirmLabel={confirmCopy.danger ? 'Sí, confirmar' : 'Confirmar'}
+        confirmLabel={confirmCopy.danger ? 'Confirmar' : 'Guardar'}
         danger={confirmCopy.danger}
         loading={saving}
         onConfirm={() => void executeConfirm()}

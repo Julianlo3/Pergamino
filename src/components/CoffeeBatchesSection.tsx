@@ -2,14 +2,12 @@ import { useMemo, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ArrowRightLeft,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Edit3,
   History,
   Layers,
-  PackagePlus,
-  Settings2,
+  Package,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -28,6 +26,11 @@ import type {
   Worker,
 } from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
+import { BottomSheet } from './ui/BottomSheet';
+import { Fab } from './ui/Fab';
+import { EmptyState, ListSkeleton } from './ui/ListStates';
+import { SegmentedControl } from './ui/SegmentedControl';
+import { Toast } from './ui/Toast';
 
 interface CoffeeBatchesSectionProps {
   batches: CoffeeBatch[];
@@ -75,9 +78,14 @@ export function CoffeeBatchesSection({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [showOnlyAvailable, setShowOnlyAvailable] = useState(true);
+  const [showOnlyAvailable, setShowOnlyAvailable] = useState<'avail' | 'all'>(
+    'avail'
+  );
   const [showTypeManager, setShowTypeManager] = useState(false);
   const [newTypeName, setNewTypeName] = useState('');
+
+  // Detail sheet
+  const [detailBatchId, setDetailBatchId] = useState<string | null>(null);
 
   // Crear nueva tanda (manual o desde recolecciones)
   const [createMode, setCreateMode] = useState<'none' | 'harvests' | 'manual'>(
@@ -85,6 +93,7 @@ export function CoffeeBatchesSection({
   );
   const [newCode, setNewCode] = useState(() => suggestBatchCode('T'));
   const [newCoffeeType, setNewCoffeeType] = useState('Cereza');
+  const [showNewCustomType, setShowNewCustomType] = useState(false);
   const [newLotId, setNewLotId] = useState('');
   const [newProcessDate, setNewProcessDate] = useState(getBogotaToday());
   const [newInitialKilos, setNewInitialKilos] = useState('');
@@ -97,6 +106,7 @@ export function CoffeeBatchesSection({
   );
   const [trCode, setTrCode] = useState('');
   const [trType, setTrType] = useState('Pergamino Seco');
+  const [showTrCustomType, setShowTrCustomType] = useState(false);
   const [trInputKilos, setTrInputKilos] = useState('');
   const [trOutputKilos, setTrOutputKilos] = useState('');
   const [trDate, setTrDate] = useState(getBogotaToday());
@@ -114,9 +124,6 @@ export function CoffeeBatchesSection({
   const [pendingConfirm, setPendingConfirm] = useState<ConfirmState | null>(
     null
   );
-  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(
-    null
-  );
 
   const activeLots = useMemo(() => lots.filter((l) => l.active), [lots]);
   const lotsMap = useMemo(() => new Map(lots.map((l) => [l.id, l])), [lots]);
@@ -128,6 +135,10 @@ export function CoffeeBatchesSection({
     () => new Map(batches.map((b) => [b.id, b])),
     [batches]
   );
+
+  const detailBatch = detailBatchId
+    ? (batchesMap.get(detailBatchId) ?? null)
+    : null;
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, CoffeeBatch[]>();
@@ -197,7 +208,6 @@ export function CoffeeBatchesSection({
     return list.length > 0 ? list : ['Cereza', 'Pergamino Seco', 'Molido'];
   }, [coffeeTypes]);
 
-  // Resumen general de kilos disponibles por tipo
   const generalInventory = useMemo(() => {
     const byType = new Map<string, number>();
     let total = 0;
@@ -219,7 +229,7 @@ export function CoffeeBatchesSection({
   );
 
   const visibleBatches = useMemo(() => {
-    if (!showOnlyAvailable) return batches;
+    if (showOnlyAvailable === 'all') return batches;
     return batches.filter((b) => Number(b.available_kilos) > 0);
   }, [batches, showOnlyAvailable]);
 
@@ -229,11 +239,20 @@ export function CoffeeBatchesSection({
     setCreateMode(mode);
     setNewCode(suggestBatchCode('T'));
     setNewCoffeeType(activeTypeNames[0] ?? 'Cereza');
+    setShowNewCustomType(false);
     setNewLotId('');
     setNewProcessDate(getBogotaToday());
     setNewInitialKilos('');
     setNewNotes('');
     if (mode === 'harvests') {
+      setSelectedHarvestIds(unassignedHarvests.map((h) => h.id));
+    }
+  };
+
+  const switchCreateMode = (mode: 'manual' | 'harvests') => {
+    setError(null);
+    setCreateMode(mode);
+    if (mode === 'harvests' && selectedHarvestIds.length === 0) {
       setSelectedHarvestIds(unassignedHarvests.map((h) => h.id));
     }
   };
@@ -269,7 +288,7 @@ export function CoffeeBatchesSection({
     if (createMode === 'harvests') {
       if (selectedHarvestIds.length === 0) {
         setSaving(false);
-        setError('Selecciona al menos una recolección para crear la tanda.');
+        setError('Selecciona al menos una entrega.');
         return;
       }
 
@@ -302,7 +321,7 @@ export function CoffeeBatchesSection({
     const kilos = parsePositiveNumber(newInitialKilos);
     if (kilos === null || kilos < 0) {
       setSaving(false);
-      setError('Ingresa una cantidad inicial de kilos válida (0 o mayor).');
+      setError('Ingresa una cantidad inicial válida (0 o mayor).');
       return;
     }
 
@@ -327,11 +346,12 @@ export function CoffeeBatchesSection({
     }
 
     setCreateMode('none');
-    setFeedback(`Tanda ${code} (${formatKilos(kilos)} de ${type}) creada.`);
+    setFeedback(`Tanda ${code} creada (${formatKilos(kilos)}).`);
     await onRefresh();
   };
 
   const openTransform = (batch: CoffeeBatch) => {
+    setDetailBatchId(null);
     setError(null);
     setFeedback(null);
     setEditingBatch(null);
@@ -340,6 +360,7 @@ export function CoffeeBatchesSection({
     const nextSuggested =
       activeTypeNames.find((t) => t !== batch.coffee_type) ?? 'Pergamino Seco';
     setTrType(nextSuggested);
+    setShowTrCustomType(false);
     setTrInputKilos(String(batch.available_kilos));
     setTrOutputKilos('');
     setTrDate(getBogotaToday());
@@ -354,7 +375,7 @@ export function CoffeeBatchesSection({
     const inputK = parsePositiveNumber(trInputKilos);
     const outputK = parsePositiveNumber(trOutputKilos);
     if (!inputK || inputK <= 0) {
-      setError('Los kilos que entran al proceso deben ser mayores a 0.');
+      setError('Los kilos que entran deben ser mayores a 0.');
       return;
     }
     if (inputK > Number(transformSource.available_kilos)) {
@@ -368,7 +389,7 @@ export function CoffeeBatchesSection({
       return;
     }
     if (!trCode.trim() || !trType.trim()) {
-      setError('El código y el nuevo tipo/estado son obligatorios.');
+      setError('Código y nuevo tipo son obligatorios.');
       return;
     }
 
@@ -385,6 +406,7 @@ export function CoffeeBatchesSection({
   };
 
   const openEditBatch = (batch: CoffeeBatch) => {
+    setDetailBatchId(null);
     setError(null);
     setFeedback(null);
     setTransformSource(null);
@@ -408,7 +430,7 @@ export function CoffeeBatchesSection({
       return;
     }
     if (!edCode.trim() || !edType.trim()) {
-      setError('Código y tipo de café son obligatorios.');
+      setError('Código y tipo son obligatorios.');
       return;
     }
 
@@ -446,7 +468,7 @@ export function CoffeeBatchesSection({
       } else {
         setTransformSource(null);
         setFeedback(
-          `Transformación lista: ${formatKilos(pendingConfirm.inputKilos)} de ${pendingConfirm.source.coffee_type} -> ${formatKilos(pendingConfirm.outputKilos)} de ${pendingConfirm.newType} (${pendingConfirm.newCode}).`
+          `Listo: ${pendingConfirm.newCode} (${formatKilos(pendingConfirm.outputKilos)} ${pendingConfirm.newType})`
         );
       }
     } else if (pendingConfirm.kind === 'update_batch') {
@@ -483,6 +505,7 @@ export function CoffeeBatchesSection({
       if (rpcErr) {
         setError(rpcErr.message);
       } else {
+        setDetailBatchId(null);
         setFeedback(`Tanda ${pendingConfirm.batch.code} eliminada.`);
       }
     }
@@ -533,266 +556,505 @@ export function CoffeeBatchesSection({
     if (!pendingConfirm) return { title: '', message: '', danger: false };
     if (pendingConfirm.kind === 'transform') {
       return {
-        title: 'Confirmar paso de proceso',
-        message: `¿Descontar ${formatKilos(pendingConfirm.inputKilos)} de ${pendingConfirm.source.code} (${pendingConfirm.source.coffee_type}) y crear la tanda ${pendingConfirm.newCode} con ${formatKilos(pendingConfirm.outputKilos)} de ${pendingConfirm.newType}?`,
+        title: 'Confirmar proceso',
+        message: `¿Descontar ${formatKilos(pendingConfirm.inputKilos)} de ${pendingConfirm.source.code} y crear ${pendingConfirm.newCode} con ${formatKilos(pendingConfirm.outputKilos)} de ${pendingConfirm.newType}?`,
         danger: false,
       };
     }
     if (pendingConfirm.kind === 'update_batch') {
       return {
-        title: 'Guardar cambios en tanda',
-        message: `¿Confirmas guardar los cambios de la tanda ${pendingConfirm.code} (${formatKilos(pendingConfirm.availableKilos)} disponibles)?`,
+        title: 'Guardar cambios',
+        message: `¿Confirmas guardar los cambios de ${pendingConfirm.code} (${formatKilos(pendingConfirm.availableKilos)} disponibles)?`,
         danger: false,
       };
     }
     return {
       title: 'Eliminar tanda',
-      message: `¿Eliminar la tanda ${pendingConfirm.batch.code}? Si proviene de otra tanda, sus kilos de entrada volverán al saldo de la tanda origen.`,
+      message: `¿Eliminar la tanda ${pendingConfirm.batch.code}? Si proviene de otra tanda, los kilos volverán a la tanda origen.`,
       danger: true,
     };
   })();
 
+  const detailTimeline = detailBatch ? getBatchTimeline(detailBatch.id) : [];
+  const detailLot = detailBatch?.lot_id ? lotsMap.get(detailBatch.lot_id) : null;
+  const detailAvail = detailBatch ? Number(detailBatch.available_kilos) || 0 : 0;
+  const detailInitial = detailBatch ? Number(detailBatch.initial_kilos) || 0 : 0;
+
+  const anySheetOpen =
+    createMode !== 'none' || transformSource !== null || editingBatch !== null;
+
   return (
     <div className="space-y-4">
-      {/* Resumen general de inventario */}
-      <section className="rounded-2xl border border-emerald-900/15 bg-[#1b4332] p-4 text-white shadow-xs">
+      {/* General Inventory Summary */}
+      <section className="rounded-[22px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <p className="text-xs font-medium text-[#b7e4c7]">
-              Inventario general disponible
+            <p className="text-xs font-medium text-[#5a655e]">
+              Disponible en inventario
             </p>
-            <p className="mt-1 text-2xl font-extrabold">
+            <p className="tabular-nums mt-1 text-[30px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
               {formatKilos(generalInventory.total)}
             </p>
           </div>
           <button
             type="button"
-            onClick={() => setShowTypeManager((v) => !v)}
-            className="flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#2d6a4f] px-3 py-1.5 text-xs font-semibold text-white active:bg-[#245540]"
+            onClick={() => setShowTypeManager(true)}
+            className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#f4f5f3] px-3 text-xs font-semibold text-[#434e47] transition active:bg-[#e6e9e4]"
           >
-            <Settings2 className="h-3.5 w-3.5" />
+            <SlidersHorizontal className="h-3.5 w-3.5" />
             Tipos
           </button>
         </div>
 
         {generalInventory.breakdown.length > 0 ? (
-          <div className="mt-3 flex flex-wrap gap-1.5">
+          <div className="no-scrollbar -mx-1 mt-3.5 flex gap-1.5 overflow-x-auto px-1">
             {generalInventory.breakdown.map(([type, kilos]) => (
-              <div
+              <span
                 key={type}
-                className="rounded-xl bg-[#143326] px-2.5 py-1.5 text-xs"
+                className="shrink-0 rounded-full bg-[#e6efe9] px-3 py-1 text-xs text-[#173c2d]"
               >
-                <span className="text-[#b7e4c7]">{type}: </span>
-                <span className="font-bold text-white">
+                {type}{' '}
+                <strong className="tabular-nums font-bold">
                   {formatKilos(kilos)}
-                </span>
-              </div>
+                </strong>
+              </span>
             ))}
           </div>
         ) : (
-          <p className="mt-2 text-xs text-[#d8f3dc]">
+          <p className="mt-2.5 text-xs text-[#7c8780]">
             Aún no hay kilos disponibles en tandas activas.
           </p>
         )}
       </section>
 
-      {/* Gestor rápido de tipos configurables */}
-      {showTypeManager && (
-        <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-stone-900">
-              Tipos / estados configurables
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowTypeManager(false)}
-              className="text-xs font-semibold text-stone-500"
-            >
-              Cerrar
-            </button>
+      {/* Unassigned harvests alert row */}
+      {unassignedHarvests.length > 0 && (
+        <button
+          type="button"
+          onClick={() => openCreateMode('harvests')}
+          className="flex w-full items-center gap-3 rounded-[20px] bg-amber-50 p-3.5 text-left ring-1 ring-amber-200/70 transition active:bg-amber-100/70"
+        >
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+            <Layers className="h-5 w-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="tabular-nums text-[14px] font-bold text-amber-950">
+              {formatKilos(unassignedKilos)} sin agrupar
+            </p>
+            <p className="text-xs text-amber-800">
+              {unassignedHarvests.length}{' '}
+              {unassignedHarvests.length === 1
+                ? 'entrega pendiente'
+                : 'entregas pendientes'}{' '}
+              · Toca para crear tanda
+            </p>
           </div>
+          <ChevronRight className="h-4.5 w-4.5 shrink-0 text-amber-700" />
+        </button>
+      )}
 
+      {/* Filter row */}
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+          Tandas ({visibleBatches.length})
+        </h2>
+        <div className="w-40">
+          <SegmentedControl
+            size="sm"
+            options={[
+              { value: 'avail', label: 'Con saldo' },
+              { value: 'all', label: 'Todas' },
+            ]}
+            value={showOnlyAvailable}
+            onChange={setShowOnlyAvailable}
+          />
+        </div>
+      </div>
+
+      {/* Grouped batch list */}
+      {loading ? (
+        <ListSkeleton rows={4} />
+      ) : visibleBatches.length === 0 ? (
+        <EmptyState
+          icon={Package}
+          title="No hay tandas aquí"
+          description="Crea una tanda manual o agrupa recolecciones pendientes."
+        />
+      ) : (
+        <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
+          {visibleBatches.map((batch) => {
+            const lot = batch.lot_id ? lotsMap.get(batch.lot_id) : null;
+            const avail = Number(batch.available_kilos) || 0;
+            const initial = Number(batch.initial_kilos) || 0;
+            const timeline = getBatchTimeline(batch.id);
+            const hasChain = timeline.length > 1;
+
+            return (
+              <button
+                key={batch.id}
+                type="button"
+                onClick={() => setDetailBatchId(batch.id)}
+                className="flex min-h-[72px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
+              >
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                    avail > 0
+                      ? 'bg-[#e6efe9] text-[#173c2d]'
+                      : 'bg-[#f1f3f0] text-[#8d9791]'
+                  }`}
+                >
+                  <Package className="h-4.5 w-4.5" />
+                </span>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate text-[15px] font-bold text-[#111814]">
+                      {batch.code}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#f4f5f3] px-2 py-0.5 text-[11px] font-semibold text-[#4f5a53]">
+                      {batch.coffee_type}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                    {formatDateShort(batch.process_date)}
+                    {lot ? ` · ${lot.name}` : ''}
+                    {hasChain ? ` · ${timeline.length} etapas` : ''}
+                  </p>
+                </div>
+
+                <div className="shrink-0 text-right">
+                  <p
+                    className={`tabular-nums text-[15px] font-bold ${
+                      avail > 0 ? 'text-[#111814]' : 'text-[#9aa39d]'
+                    }`}
+                  >
+                    {formatKilos(avail)}
+                  </p>
+                  <p className="tabular-nums mt-0.5 text-[11px] text-[#7c8780]">
+                    de {formatKilos(initial)}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <Fab
+        label="Nueva tanda"
+        onClick={() => openCreateMode('manual')}
+      />
+
+      {/* Batch Detail & Timeline Bottom Sheet */}
+      <BottomSheet
+        open={detailBatch !== null}
+        onClose={() => setDetailBatchId(null)}
+        title={detailBatch?.code ?? 'Tanda'}
+        subtitle={
+          detailBatch
+            ? `${detailBatch.coffee_type} · ${formatDateShort(detailBatch.process_date)}`
+            : ''
+        }
+        fullHeight
+        footer={
+          detailBatch && (
+            <div className="flex gap-2">
+              {detailAvail > 0 && (
+                <button
+                  type="button"
+                  onClick={() => openTransform(detailBatch)}
+                  className="flex min-h-[50px] flex-1 items-center justify-center gap-2 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white active:bg-[#102c21]"
+                >
+                  <ArrowRightLeft className="h-4 w-4" />
+                  Pasar a proceso
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openEditBatch(detailBatch)}
+                aria-label="Editar tanda"
+                className={`flex min-h-[50px] items-center justify-center gap-1.5 rounded-[14px] bg-[#eceee9] px-4 text-sm font-semibold text-[#111814] active:bg-[#dfe2dc] ${
+                  detailAvail > 0 ? '' : 'flex-1'
+                }`}
+              >
+                <Edit3 className="h-4 w-4" />
+                {detailAvail > 0 ? '' : 'Editar'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setPendingConfirm({ kind: 'delete_batch', batch: detailBatch })
+                }
+                aria-label="Eliminar tanda"
+                className="flex min-h-[50px] w-[52px] items-center justify-center rounded-[14px] bg-rose-50 text-[#be123c] active:bg-rose-100"
+              >
+                <Trash2 className="h-4.5 w-4.5" />
+              </button>
+            </div>
+          )
+        }
+      >
+        {detailBatch && (
+          <div className="space-y-4">
+            {/* Hero numbers */}
+            <div className="rounded-2xl bg-[#f4f5f3] p-4 text-center">
+              <p className="text-xs font-medium text-[#5a655e]">
+                Disponible ahora
+              </p>
+              <p className="tabular-nums mt-1 text-[34px] font-extrabold leading-none tracking-[-0.03em] text-[#111814]">
+                {formatKilos(detailAvail)}
+              </p>
+              <p className="tabular-nums mt-1.5 text-xs text-[#69746d]">
+                Inicial: {formatKilos(detailInitial)}
+                {detailLot ? ` · ${detailLot.name}` : ''}
+              </p>
+            </div>
+
+            {detailBatch.notes && (
+              <div className="rounded-2xl bg-[#f8f9f7] px-4 py-3 text-sm text-[#434e47]">
+                <p className="text-[11px] font-semibold text-[#7c8780] uppercase">
+                  Notas
+                </p>
+                <p className="mt-1">{detailBatch.notes}</p>
+              </div>
+            )}
+
+            {/* Complete stage timeline */}
+            <div>
+              <p className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#5a655e] uppercase">
+                <History className="h-3.5 w-3.5" />
+                Historial ({detailTimeline.length}{' '}
+                {detailTimeline.length === 1 ? 'etapa' : 'etapas'})
+              </p>
+              <ol className="space-y-3 border-l-2 border-[#d4e3da] pl-4">
+                {detailTimeline.map((node, idx) => {
+                  const sb = node.batch;
+                  const isCurrent = sb.id === detailBatch.id;
+                  const sbAvail = Number(sb.available_kilos) || 0;
+                  const sbInit = Number(sb.initial_kilos) || 0;
+                  return (
+                    <li key={sb.id} className="relative">
+                      <span
+                        className={`absolute -left-[22px] top-1 h-3 w-3 rounded-full border-2 border-white ${
+                          isCurrent
+                            ? 'bg-[#173c2d]'
+                            : sbAvail > 0
+                              ? 'bg-[#45946d]'
+                              : 'bg-[#cbd1cd]'
+                        }`}
+                      />
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[#111814]">
+                            {idx + 1}. {sb.coffee_type}{' '}
+                            <span className="font-normal text-[#7c8780]">
+                              {sb.code}
+                            </span>
+                            {isCurrent && (
+                              <span className="ml-1.5 rounded-full bg-[#e6efe9] px-2 py-0.5 text-[10px] font-semibold text-[#173c2d]">
+                                Actual
+                              </span>
+                            )}
+                          </p>
+                          <p className="tabular-nums mt-0.5 text-xs text-[#69746d]">
+                            {formatDateShort(sb.process_date)}
+                            {sb.input_kilos
+                              ? ` · Entraron ${formatKilos(sb.input_kilos)} → ${formatKilos(sbInit)}`
+                              : ` · Inicial ${formatKilos(sbInit)}`}
+                            {node.yieldPct !== null
+                              ? ` (${node.yieldPct}%)`
+                              : ''}
+                          </p>
+                          {sb.notes && (
+                            <p className="mt-0.5 text-xs italic text-[#7c8780]">
+                              {sb.notes}
+                            </p>
+                          )}
+                        </div>
+                        <span
+                          className={`tabular-nums shrink-0 text-xs font-bold ${
+                            sbAvail > 0 ? 'text-[#173c2d]' : 'text-[#9aa39d]'
+                          }`}
+                        >
+                          {formatKilos(sbAvail)}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </div>
+        )}
+      </BottomSheet>
+
+      {/* Coffee Types Manager Bottom Sheet */}
+      <BottomSheet
+        open={showTypeManager}
+        onClose={() => setShowTypeManager(false)}
+        title="Tipos de café"
+        subtitle="Toca un tipo para activarlo o desactivarlo"
+      >
+        <div className="space-y-4">
           <form onSubmit={handleAddType} className="flex gap-2">
             <input
               type="text"
               value={newTypeName}
               onChange={(e) => setNewTypeName(e.target.value)}
               placeholder="Ej. Pasilla, Seco al sol..."
-              className="min-h-[42px] flex-1 rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-sm"
+              className="field-base flex-1 text-sm"
             />
             <button
               type="submit"
-              className="min-h-[42px] rounded-xl bg-[#1b4332] px-3.5 text-xs font-semibold text-white"
+              className="min-h-[48px] shrink-0 rounded-[14px] bg-[#173c2d] px-4 text-sm font-semibold text-white"
             >
               Agregar
             </button>
           </form>
 
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {coffeeTypes.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => void handleToggleType(t)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
                   t.active
-                    ? 'bg-emerald-100 text-emerald-900'
-                    : 'bg-stone-100 text-stone-400 line-through'
+                    ? 'bg-[#e6efe9] text-[#173c2d]'
+                    : 'bg-[#f1f3f0] text-[#8d9791] line-through'
                 }`}
               >
                 {t.name}
               </button>
             ))}
           </div>
-        </section>
-      )}
-
-      {/* Aviso de recolecciones sin tanda */}
-      {unassignedHarvests.length > 0 && (
-        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-amber-950">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold">
-                {formatKilos(unassignedKilos)} recogidos sin tanda asignada
-              </p>
-              <p className="mt-0.5 text-[11px] text-amber-800">
-                {unassignedHarvests.length}{' '}
-                {unassignedHarvests.length === 1
-                  ? 'entrega pendiente'
-                  : 'entregas pendientes'}{' '}
-                por agrupar en inventario.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openCreateMode('harvests')}
-              className="min-h-[40px] shrink-0 rounded-xl bg-amber-700 px-3 py-1.5 text-xs font-bold text-white active:bg-amber-800"
-            >
-              Agrupar en tanda
-            </button>
-          </div>
-        </section>
-      )}
-
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
         </div>
-      )}
+      </BottomSheet>
 
-      {feedback && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
-      {/* Botones para crear tanda */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => openCreateMode('manual')}
-          className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl bg-[#1b4332] px-3 py-2 text-xs font-bold text-white active:bg-[#143326]"
-        >
-          <PackagePlus className="h-4 w-4" />
-          Nueva tanda manual
-        </button>
-        <button
-          type="button"
-          disabled={unassignedHarvests.length === 0}
-          onClick={() => openCreateMode('harvests')}
-          className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-bold text-stone-800 active:bg-stone-100 disabled:opacity-45"
-        >
-          <Layers className="h-4 w-4" />
-          Desde recolección
-        </button>
-      </div>
-
-      {/* Formulario nueva tanda */}
-      {createMode !== 'none' && (
+      {/* Create Batch Bottom Sheet */}
+      <BottomSheet
+        open={createMode !== 'none'}
+        onClose={() => {
+          setCreateMode('none');
+          setError(null);
+        }}
+        title="Nueva tanda"
+        fullHeight
+        footer={
+          <button
+            type="submit"
+            form="create-batch-form"
+            disabled={saving}
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-50"
+          >
+            {saving ? 'Creando...' : 'Crear tanda'}
+          </button>
+        }
+      >
         <form
+          id="create-batch-form"
           onSubmit={handleCreateBatch}
-          className="space-y-3 rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs"
+          className="space-y-4"
         >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-stone-900">
-              {createMode === 'harvests'
-                ? 'Agrupar recolecciones en tanda'
-                : 'Crear tanda manual'}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setCreateMode('none')}
-              className="text-xs font-semibold text-stone-500"
-            >
-              Cancelar
-            </button>
-          </div>
+          {unassignedHarvests.length > 0 && (
+            <SegmentedControl
+              size="sm"
+              options={[
+                { value: 'manual', label: 'Manual' },
+                {
+                  value: 'harvests',
+                  label: `Desde entregas (${unassignedHarvests.length})`,
+                },
+              ]}
+              value={createMode === 'harvests' ? 'harvests' : 'manual'}
+              onChange={(val) =>
+                switchCreateMode(val as 'manual' | 'harvests')
+              }
+            />
+          )}
 
-          <div className="grid grid-cols-2 gap-2.5">
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Código
-              </label>
+              <label className="field-label">Código</label>
               <input
                 type="text"
                 value={newCode}
                 onChange={(e) => setNewCode(e.target.value)}
                 required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-semibold"
+                className="field-base text-sm font-semibold"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Fecha
-              </label>
+              <label className="field-label">Fecha</label>
               <input
                 type="date"
                 value={newProcessDate}
                 onChange={(e) => setNewProcessDate(e.target.value)}
                 required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
+                className="field-base text-sm"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-700">
-              Tipo / estado del café
-            </label>
-            <div className="mb-1.5 flex flex-wrap gap-1.5">
-              {activeTypeNames.slice(0, 5).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setNewCoffeeType(t)}
-                  className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                    newCoffeeType === t
-                      ? 'bg-[#1b4332] text-white'
-                      : 'bg-stone-100 text-stone-700'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
+            <label className="field-label">Tipo de café</label>
+            <div className="flex flex-wrap gap-1.5">
+              {activeTypeNames.slice(0, 5).map((t) => {
+                const selected = !showNewCustomType && newCoffeeType === t;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => {
+                      setShowNewCustomType(false);
+                      setNewCoffeeType(t);
+                    }}
+                    className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                      selected
+                        ? 'bg-[#173c2d] text-white'
+                        : 'bg-[#f1f3f0] text-[#434e47]'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setShowNewCustomType((v) => !v)}
+                className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                  showNewCustomType
+                    ? 'bg-[#173c2d] text-white'
+                    : 'bg-[#f1f3f0] text-[#434e47]'
+                }`}
+              >
+                Otro
+              </button>
             </div>
-            <input
-              type="text"
-              value={newCoffeeType}
-              onChange={(e) => setNewCoffeeType(e.target.value)}
-              required
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-            />
+            {showNewCustomType && (
+              <input
+                type="text"
+                value={newCoffeeType}
+                onChange={(e) => setNewCoffeeType(e.target.value)}
+                placeholder="Escribe el tipo o estado"
+                required
+                className="field-base mt-2.5 text-sm"
+              />
+            )}
           </div>
 
           {createMode === 'manual' ? (
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Kilos iniciales
-                </label>
+                <label className="field-label">Kilos iniciales</label>
                 <input
                   type="number"
                   inputMode="decimal"
@@ -800,20 +1062,18 @@ export function CoffeeBatchesSection({
                   min="0"
                   value={newInitialKilos}
                   onChange={(e) => setNewInitialKilos(e.target.value)}
-                  placeholder="Ej. 100"
+                  placeholder="0.0"
                   required
-                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm font-bold"
+                  className="field-base tabular-nums font-bold"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-stone-700">
-                  Lote (opcional)
-                </label>
+                <label className="field-label">Lote (opcional)</label>
                 <select
                   value={newLotId}
                   onChange={(e) => setNewLotId(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+                  className="field-base text-sm"
                 >
                   <option value="">Sin lote</option>
                   {activeLots.map((l) => (
@@ -827,34 +1087,34 @@ export function CoffeeBatchesSection({
           ) : (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-stone-700">
-                  Recolecciones a incluir ({selectedHarvestIds.length})
+                <span className="font-semibold text-[#4f5a53]">
+                  Entregas seleccionadas ({selectedHarvestIds.length})
                 </span>
-                <span className="font-bold text-[#1b4332]">
-                  Total: {formatKilos(selectedHarvestsKilos)}
+                <span className="tabular-nums font-bold text-[#173c2d]">
+                  {formatKilos(selectedHarvestsKilos)}
                 </span>
               </div>
-              <div className="max-h-48 space-y-1.5 overflow-y-auto rounded-xl border border-stone-200 bg-stone-50 p-2">
+              <div className="max-h-56 overflow-y-auto rounded-2xl bg-[#f4f5f3] p-2 space-y-1.5">
                 {unassignedHarvests.map((h) => {
                   const checked = selectedHarvestIds.includes(h.id);
-                  const wName = workersMap.get(h.worker_id)?.name ?? 'Recolector';
+                  const wName = workersMap.get(h.worker_id)?.name ?? 'Ayudante';
                   return (
                     <label
                       key={h.id}
-                      className="flex min-h-[40px] cursor-pointer items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-xs"
+                      className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs"
                     >
-                      <span className="flex items-center gap-2 truncate">
+                      <span className="flex min-w-0 items-center gap-2.5">
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => toggleHarvestSelection(h.id)}
-                          className="h-4 w-4 accent-[#1b4332]"
+                          className="h-4.5 w-4.5 shrink-0 accent-[#173c2d]"
                         />
-                        <span className="truncate font-medium text-stone-800">
+                        <span className="truncate font-medium text-[#111814]">
                           {wName} · {formatDateShort(h.date)}
                         </span>
                       </span>
-                      <span className="shrink-0 font-bold text-[#1b4332]">
+                      <span className="tabular-nums shrink-0 font-bold text-[#173c2d]">
                         {formatKilos(h.kilos)}
                       </span>
                     </label>
@@ -864,235 +1124,258 @@ export function CoffeeBatchesSection({
             </div>
           )}
 
-          <input
-            type="text"
-            value={newNotes}
-            onChange={(e) => setNewNotes(e.target.value)}
-            placeholder="Notas de la tanda (opcional)"
-            className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-          />
-
-          <button
-            type="submit"
-            disabled={saving}
-            className="min-h-[48px] w-full rounded-xl bg-[#1b4332] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
-          >
-            {saving ? 'Creando...' : 'Crear tanda'}
-          </button>
-        </form>
-      )}
-
-      {/* Formulario transformar tanda */}
-      {transformSource && (
-        <form
-          onSubmit={handleTransformSubmit}
-          className="space-y-3 rounded-2xl border border-emerald-300 bg-emerald-50/40 p-4 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-bold text-stone-900">
-                Pasar tanda {transformSource.code} a siguiente proceso
-              </h3>
-              <p className="text-xs text-stone-600">
-                Disponible en origen:{' '}
-                <strong>
-                  {formatKilos(transformSource.available_kilos)}
-                </strong>{' '}
-                de {transformSource.coffee_type}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setTransformSource(null)}
-              className="text-xs font-semibold text-stone-500"
-            >
-              Cerrar
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Kilos que entran ({transformSource.coffee_type})
-              </label>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min="0.01"
-                max={transformSource.available_kilos}
-                value={trInputKilos}
-                onChange={(e) => setTrInputKilos(e.target.value)}
-                required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-bold"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Kilos resultantes
-              </label>
-              <input
-                type="number"
-                inputMode="decimal"
-                step="0.01"
-                min="0.01"
-                value={trOutputKilos}
-                onChange={(e) => setTrOutputKilos(e.target.value)}
-                placeholder="Ej. 22.5"
-                required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-bold text-[#1b4332]"
-              />
-            </div>
-          </div>
-
-          {trYieldPct !== null && (
-            <p className="text-xs font-semibold text-[#1b4332]">
-              Rendimiento del proceso: {trYieldPct}%
-            </p>
-          )}
-
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-700">
-              Nuevo estado / tipo de café
-            </label>
-            <div className="mb-1.5 flex flex-wrap gap-1.5">
-              {activeTypeNames
-                .filter((t) => t !== transformSource.coffee_type)
-                .slice(0, 5)
-                .map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setTrType(t)}
-                    className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
-                      trType === t
-                        ? 'bg-[#1b4332] text-white'
-                        : 'bg-white text-stone-700'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-            </div>
+            <label className="field-label">Notas (opcional)</label>
             <input
               type="text"
-              value={trType}
-              onChange={(e) => setTrType(e.target.value)}
-              required
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+              value={newNotes}
+              onChange={(e) => setNewNotes(e.target.value)}
+              placeholder="Observación de la tanda"
+              className="field-base text-sm"
             />
           </div>
+        </form>
+      </BottomSheet>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Código nueva tanda
-              </label>
-              <input
-                type="text"
-                value={trCode}
-                onChange={(e) => setTrCode(e.target.value)}
-                required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm font-semibold"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Fecha proceso
-              </label>
-              <input
-                type="date"
-                value={trDate}
-                onChange={(e) => setTrDate(e.target.value)}
-                required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <input
-            type="text"
-            value={trNotes}
-            onChange={(e) => setTrNotes(e.target.value)}
-            placeholder="Notas del secado / molienda (opcional)"
-            className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
-          />
-
+      {/* Transform Batch Bottom Sheet */}
+      <BottomSheet
+        open={transformSource !== null}
+        onClose={() => {
+          setTransformSource(null);
+          setError(null);
+        }}
+        title={
+          transformSource
+            ? `Transformar ${transformSource.code}`
+            : 'Transformar tanda'
+        }
+        subtitle={
+          transformSource
+            ? `Disponible: ${formatKilos(transformSource.available_kilos)} de ${transformSource.coffee_type}`
+            : ''
+        }
+        fullHeight
+        footer={
           <button
             type="submit"
+            form="transform-batch-form"
             disabled={saving}
-            className="min-h-[48px] w-full rounded-xl bg-[#1b4332] px-4 py-2.5 text-sm font-bold text-white"
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-50"
           >
-            Confirmar transformación
+            Pasar a siguiente etapa
           </button>
-        </form>
-      )}
+        }
+      >
+        {transformSource && (
+          <form
+            id="transform-batch-form"
+            onSubmit={handleTransformSubmit}
+            className="space-y-4"
+          >
+            {error && (
+              <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                <span>{error}</span>
+              </div>
+            )}
 
-      {/* Formulario editar tanda */}
-      {editingBatch && (
-        <form
-          onSubmit={handleEditSubmit}
-          className="space-y-3 rounded-2xl border border-stone-300 bg-white p-4 shadow-xs"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-stone-900">
-              Editar tanda {editingBatch.code}
-            </h3>
-            <button
-              type="button"
-              onClick={() => setEditingBatch(null)}
-              className="text-xs font-semibold text-stone-500"
-            >
-              Cancelar
-            </button>
-          </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="field-label">
+                  Entran ({transformSource.coffee_type})
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0.01"
+                  max={transformSource.available_kilos}
+                  value={trInputKilos}
+                  onChange={(e) => setTrInputKilos(e.target.value)}
+                  required
+                  className="field-base tabular-nums text-lg font-bold"
+                />
+              </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="field-label">Kilos resultantes</label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0.01"
+                  value={trOutputKilos}
+                  onChange={(e) => setTrOutputKilos(e.target.value)}
+                  placeholder="0.0"
+                  required
+                  className="field-base tabular-nums text-lg font-bold text-[#173c2d]"
+                />
+              </div>
+            </div>
+
+            {trYieldPct !== null && (
+              <div className="flex items-center justify-between rounded-2xl bg-[#f1f6f3] px-4 py-2.5 text-xs">
+                <span className="font-medium text-[#4f5a53]">Rendimiento</span>
+                <span className="tabular-nums text-sm font-extrabold text-[#173c2d]">
+                  {trYieldPct}%
+                </span>
+              </div>
+            )}
+
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Código
-              </label>
+              <label className="field-label">Nuevo estado del café</label>
+              <div className="flex flex-wrap gap-1.5">
+                {activeTypeNames
+                  .filter((t) => t !== transformSource.coffee_type)
+                  .slice(0, 5)
+                  .map((t) => {
+                    const selected = !showTrCustomType && trType === t;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          setShowTrCustomType(false);
+                          setTrType(t);
+                        }}
+                        className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                          selected
+                            ? 'bg-[#173c2d] text-white'
+                            : 'bg-[#f1f3f0] text-[#434e47]'
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    );
+                  })}
+                <button
+                  type="button"
+                  onClick={() => setShowTrCustomType((v) => !v)}
+                  className={`min-h-[38px] rounded-full px-3.5 text-xs font-semibold transition ${
+                    showTrCustomType
+                      ? 'bg-[#173c2d] text-white'
+                      : 'bg-[#f1f3f0] text-[#434e47]'
+                  }`}
+                >
+                  Otro
+                </button>
+              </div>
+              {showTrCustomType && (
+                <input
+                  type="text"
+                  value={trType}
+                  onChange={(e) => setTrType(e.target.value)}
+                  placeholder="Escribe el nuevo estado"
+                  required
+                  className="field-base mt-2.5 text-sm"
+                />
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="field-label">Código nuevo</label>
+                <input
+                  type="text"
+                  value={trCode}
+                  onChange={(e) => setTrCode(e.target.value)}
+                  required
+                  className="field-base text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="field-label">Fecha proceso</label>
+                <input
+                  type="date"
+                  value={trDate}
+                  onChange={(e) => setTrDate(e.target.value)}
+                  required
+                  className="field-base text-sm"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="field-label">Notas (opcional)</label>
+              <input
+                type="text"
+                value={trNotes}
+                onChange={(e) => setTrNotes(e.target.value)}
+                placeholder="Detalle del secado o molienda"
+                className="field-base text-sm"
+              />
+            </div>
+          </form>
+        )}
+      </BottomSheet>
+
+      {/* Edit Batch Bottom Sheet */}
+      <BottomSheet
+        open={editingBatch !== null}
+        onClose={() => {
+          setEditingBatch(null);
+          setError(null);
+        }}
+        title={editingBatch ? `Editar ${editingBatch.code}` : 'Editar tanda'}
+        footer={
+          <button
+            type="submit"
+            form="edit-batch-form"
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21]"
+          >
+            Guardar cambios
+          </button>
+        }
+      >
+        <form
+          id="edit-batch-form"
+          onSubmit={handleEditSubmit}
+          className="space-y-4"
+        >
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label">Código</label>
               <input
                 type="text"
                 value={edCode}
                 onChange={(e) => setEdCode(e.target.value)}
                 required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm font-semibold"
+                className="field-base text-sm font-semibold"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Fecha
-              </label>
+              <label className="field-label">Fecha</label>
               <input
                 type="date"
                 value={edDate}
                 onChange={(e) => setEdDate(e.target.value)}
                 required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
+                className="field-base text-sm"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-700">
-              Tipo / estado
-            </label>
+            <label className="field-label">Tipo de café</label>
             <input
               type="text"
               value={edType}
               onChange={(e) => setEdType(e.target.value)}
               required
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
+              className="field-base text-sm"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Kilos disponibles
-              </label>
+              <label className="field-label">Kilos disponibles</label>
               <input
                 type="number"
                 inputMode="decimal"
@@ -1101,18 +1384,16 @@ export function CoffeeBatchesSection({
                 value={edAvailableKilos}
                 onChange={(e) => setEdAvailableKilos(e.target.value)}
                 required
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm font-bold"
+                className="field-base tabular-nums font-bold"
               />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-700">
-                Lote
-              </label>
+              <label className="field-label">Lote</label>
               <select
                 value={edLotId}
                 onChange={(e) => setEdLotId(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm"
+                className="field-base text-sm"
               >
                 <option value="">Sin lote</option>
                 {lots.map((l) => (
@@ -1124,286 +1405,33 @@ export function CoffeeBatchesSection({
             </div>
           </div>
 
-          <input
-            type="text"
-            value={edNotes}
-            onChange={(e) => setEdNotes(e.target.value)}
-            placeholder="Notas"
-            className="min-h-[44px] w-full rounded-xl border border-stone-300 px-3 py-2 text-sm"
-          />
-
-          <button
-            type="submit"
-            className="min-h-[46px] w-full rounded-xl bg-[#1b4332] px-4 py-2 text-sm font-bold text-white"
-          >
-            Guardar cambios
-          </button>
+          <div>
+            <label className="field-label">Notas</label>
+            <input
+              type="text"
+              value={edNotes}
+              onChange={(e) => setEdNotes(e.target.value)}
+              placeholder="Observaciones"
+              className="field-base text-sm"
+            />
+          </div>
         </form>
-      )}
+      </BottomSheet>
 
-      {/* Filtro de tandas */}
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-bold text-stone-900">
-          Tandas ({visibleBatches.length})
-        </h3>
-        <div className="flex rounded-xl bg-stone-200/70 p-0.5 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setShowOnlyAvailable(true)}
-            className={`rounded-lg px-2.5 py-1.5 ${
-              showOnlyAvailable
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600'
-            }`}
-          >
-            Con saldo
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowOnlyAvailable(false)}
-            className={`rounded-lg px-2.5 py-1.5 ${
-              !showOnlyAvailable
-                ? 'bg-white text-stone-900 shadow-xs'
-                : 'text-stone-600'
-            }`}
-          >
-            Todas
-          </button>
-        </div>
-      </div>
-
-      {/* Listado de tandas */}
-      {loading ? (
-        <div className="rounded-2xl border border-stone-200 bg-white p-6 text-center text-sm text-stone-500">
-          Cargando tandas...
-        </div>
-      ) : visibleBatches.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          No hay tandas en esta vista.
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {visibleBatches.map((batch) => {
-            const parent = batch.source_batch_id
-              ? batchesMap.get(batch.source_batch_id)
-              : null;
-            const lot = batch.lot_id ? lotsMap.get(batch.lot_id) : null;
-            const avail = Number(batch.available_kilos) || 0;
-            const initial = Number(batch.initial_kilos) || 0;
-            const yieldPct =
-              batch.input_kilos && Number(batch.input_kilos) > 0
-                ? Math.round((initial / Number(batch.input_kilos)) * 1000) / 10
-                : null;
-            const timeline = getBatchTimeline(batch.id);
-            const hasChain = timeline.length > 1;
-            const isHistoryOpen = expandedHistoryId === batch.id;
-
-            return (
-              <article
-                key={batch.id}
-                className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-sm font-extrabold text-stone-900">
-                        {batch.code}
-                      </span>
-                      <span className="rounded-full bg-[#e9f5ee] px-2.5 py-0.5 text-xs font-semibold text-[#1b4332]">
-                        {batch.coffee_type}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-stone-500">
-                      {formatDateShort(batch.process_date)}
-                      {lot ? ` · ${lot.name}` : ''}
-                    </p>
-                  </div>
-
-                  <div className="text-right">
-                    <p
-                      className={`text-lg font-extrabold ${
-                        avail > 0 ? 'text-[#1b4332]' : 'text-stone-400'
-                      }`}
-                    >
-                      {formatKilos(avail)}
-                    </p>
-                    <p className="text-[11px] text-stone-500">
-                      Inicial: {formatKilos(initial)}
-                    </p>
-                  </div>
-                </div>
-
-                {(parent || yieldPct !== null) && (
-                  <p className="mt-2 rounded-lg bg-stone-50 px-2.5 py-1.5 text-xs text-stone-600">
-                    {parent ? `Viene de ${parent.code}` : 'Transformación'}
-                    {batch.input_kilos
-                      ? ` · Entraron ${formatKilos(batch.input_kilos)}`
-                      : ''}
-                    {yieldPct !== null ? ` · Rendimiento ${yieldPct}%` : ''}
-                  </p>
-                )}
-
-                {batch.notes && (
-                  <p className="mt-1.5 text-xs text-stone-600">{batch.notes}</p>
-                )}
-
-                {hasChain && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1 text-[11px]">
-                    {timeline.map((node, idx) => {
-                      const isCurrent = node.batch.id === batch.id;
-                      return (
-                        <span
-                          key={node.batch.id}
-                          className="inline-flex items-center gap-1"
-                        >
-                          {idx > 0 && (
-                            <span className="text-stone-400">→</span>
-                          )}
-                          <span
-                            className={`rounded-full px-2 py-0.5 font-semibold ${
-                              isCurrent
-                                ? 'bg-[#1b4332] text-white'
-                                : Number(node.batch.available_kilos) > 0
-                                  ? 'bg-emerald-50 text-emerald-800'
-                                  : 'bg-stone-100 text-stone-500'
-                            }`}
-                          >
-                            {node.batch.coffee_type}
-                          </span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {isHistoryOpen && (
-                  <div className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3">
-                    <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-stone-800">
-                      <History className="h-3.5 w-3.5 text-[#1b4332]" />
-                      Historial completo de la tanda ({timeline.length}{' '}
-                      {timeline.length === 1 ? 'etapa' : 'etapas'})
-                    </p>
-                    <ol className="space-y-2.5 border-l-2 border-emerald-200 pl-3">
-                      {timeline.map((node, idx) => {
-                        const stepBatch = node.batch;
-                        const isCurrent = stepBatch.id === batch.id;
-                        const stepAvail = Number(stepBatch.available_kilos) || 0;
-                        const stepInit = Number(stepBatch.initial_kilos) || 0;
-                        return (
-                          <li key={stepBatch.id} className="relative text-xs">
-                            <span
-                              className={`absolute -left-[17px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white ${
-                                isCurrent
-                                  ? 'bg-[#1b4332]'
-                                  : stepAvail > 0
-                                    ? 'bg-emerald-500'
-                                    : 'bg-stone-300'
-                              }`}
-                            />
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0">
-                                <p className="font-bold text-stone-900">
-                                  {idx + 1}. {stepBatch.coffee_type}{' '}
-                                  <span className="font-medium text-stone-500">
-                                    ({stepBatch.code})
-                                  </span>
-                                  {isCurrent && (
-                                    <span className="ml-1.5 rounded-md bg-[#1b4332] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                                      Viendo esta
-                                    </span>
-                                  )}
-                                </p>
-                                <p className="text-[11px] text-stone-500">
-                                  {formatDateShort(stepBatch.process_date)}
-                                  {stepBatch.input_kilos
-                                    ? ` · Entraron ${formatKilos(stepBatch.input_kilos)} → Salieron ${formatKilos(stepInit)}`
-                                    : ` · Inicial: ${formatKilos(stepInit)}`}
-                                  {node.yieldPct !== null
-                                    ? ` (${node.yieldPct}%)`
-                                    : ''}
-                                </p>
-                                {stepBatch.notes && (
-                                  <p className="mt-0.5 text-[11px] italic text-stone-500">
-                                    {stepBatch.notes}
-                                  </p>
-                                )}
-                              </div>
-                              <span
-                                className={`shrink-0 font-bold ${
-                                  stepAvail > 0
-                                    ? 'text-[#1b4332]'
-                                    : 'text-stone-400'
-                                }`}
-                              >
-                                {formatKilos(stepAvail)} disp.
-                              </span>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  </div>
-                )}
-
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {avail > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => openTransform(batch)}
-                      className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#1b4332] px-3 py-1.5 text-xs font-bold text-white active:bg-[#143326]"
-                    >
-                      <ArrowRightLeft className="h-3.5 w-3.5" />
-                      Pasar a proceso
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedHistoryId(isHistoryOpen ? null : batch.id)
-                    }
-                    className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-                  >
-                    <History className="h-3.5 w-3.5" />
-                    Historial{hasChain ? ` (${timeline.length})` : ''}
-                    {isHistoryOpen ? (
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openEditBatch(batch)}
-                    className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-1.5 text-xs font-semibold text-stone-800 active:bg-stone-100"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    Editar
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPendingConfirm({ kind: 'delete_batch', batch })
-                    }
-                    aria-label={`Eliminar tanda ${batch.code}`}
-                    className="flex min-h-[42px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-rose-700 active:bg-rose-100"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      )}
+      <Toast
+        message={feedback ?? (!anySheetOpen ? error : null)}
+        tone={feedback ? 'success' : 'error'}
+        onDismiss={() => {
+          setFeedback(null);
+          if (!anySheetOpen) setError(null);
+        }}
+      />
 
       <ConfirmDialog
         open={pendingConfirm !== null}
         title={confirmCopy.title}
         message={confirmCopy.message}
-        confirmLabel={confirmCopy.danger ? 'Sí, eliminar' : 'Confirmar'}
+        confirmLabel={confirmCopy.danger ? 'Eliminar' : 'Confirmar'}
         danger={confirmCopy.danger}
         loading={saving}
         onConfirm={() => void executeConfirm()}

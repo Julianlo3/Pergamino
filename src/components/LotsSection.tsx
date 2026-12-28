@@ -1,14 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import {
-  AlertCircle,
-  CheckCircle2,
-  Edit3,
-  MapPin,
-} from 'lucide-react';
+import { AlertCircle, ChevronRight, MapPin } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { parsePositiveNumber } from '../lib/format';
 import type { Lot } from '../types/database';
 import { ConfirmDialog } from './ConfirmDialog';
+import { BottomSheet } from './ui/BottomSheet';
+import { Fab } from './ui/Fab';
+import { EmptyState } from './ui/ListStates';
+import { Toast } from './ui/Toast';
 
 interface LotsSectionProps {
   lots: Lot[];
@@ -28,11 +27,12 @@ export function LotsSection({ lots, onRefresh }: LotsSectionProps) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [createOpen, setCreateOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newVariety, setNewVariety] = useState('');
   const [newArea, setNewArea] = useState('');
 
-  const [editingLotId, setEditingLotId] = useState<string | null>(null);
+  const [editingLot, setEditingLot] = useState<Lot | null>(null);
   const [editName, setEditName] = useState('');
   const [editVariety, setEditVariety] = useState('');
   const [editArea, setEditArea] = useState('');
@@ -77,18 +77,40 @@ export function LotsSection({ lots, onRefresh }: LotsSectionProps) {
     setNewName('');
     setNewVariety('');
     setNewArea('');
+    setCreateOpen(false);
     setFeedback(`Lote "${cleanName}" creado.`);
     await onRefresh();
   };
 
   const startEdit = (lot: Lot) => {
-    setEditingLotId(lot.id);
+    setEditingLot(lot);
     setEditName(lot.name);
     setEditVariety(lot.variety ?? '');
     setEditArea(lot.area_ha !== null ? String(lot.area_ha) : '');
     setEditActive(lot.active);
     setError(null);
     setFeedback(null);
+  };
+
+  const handleEditSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingLot) return;
+    if (!editName.trim()) {
+      setError('El nombre del lote es obligatorio.');
+      return;
+    }
+    const parsedArea = editArea.trim() ? parsePositiveNumber(editArea) : null;
+    if (editArea.trim() && (parsedArea === null || parsedArea < 0)) {
+      setError('Área inválida.');
+      return;
+    }
+    setPendingUpdate({
+      lot: editingLot,
+      name: editName.trim(),
+      variety: editVariety.trim() || null,
+      areaHa: parsedArea,
+      active: editActive,
+    });
   };
 
   const confirmEdit = async () => {
@@ -114,200 +136,233 @@ export function LotsSection({ lots, onRefresh }: LotsSectionProps) {
       return;
     }
 
-    setEditingLotId(null);
+    setEditingLot(null);
     setFeedback(`Lote "${pendingUpdate.name}" actualizado.`);
     await onRefresh();
   };
 
+  const anySheetOpen = createOpen || editingLot !== null;
+
   return (
     <div className="space-y-4">
-      <form
-        onSubmit={handleAddLot}
-        className="space-y-2.5 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
-      >
-        <p className="flex items-center gap-1.5 text-sm font-bold text-stone-900">
-          <MapPin className="h-4 w-4 text-[#1b4332]" />
-          Nuevo lote de la finca
-        </p>
-
-        <input
-          type="text"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          placeholder="Nombre (ej. Lote La Loma)"
-          required
-          className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-        />
-
-        <div className="grid grid-cols-2 gap-2">
-          <input
-            type="text"
-            value={newVariety}
-            onChange={(e) => setNewVariety(e.target.value)}
-            placeholder="Variedad (ej. Castillo)"
-            className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-          />
-          <input
-            type="number"
-            inputMode="decimal"
-            step="0.01"
-            min="0"
-            value={newArea}
-            onChange={(e) => setNewArea(e.target.value)}
-            placeholder="Hectáreas (opcional)"
-            className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={saving}
-          className="min-h-[46px] w-full rounded-xl bg-[#1b4332] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
-        >
-          Agregar lote
-        </button>
-      </form>
-
-      {error && (
-        <div className="flex items-start gap-2 rounded-xl bg-rose-50 p-3 text-sm text-rose-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {feedback && (
-        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{feedback}</span>
-        </div>
-      )}
-
       {lots.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-6 text-center text-sm text-stone-500">
-          Aún no hay lotes creados.
-        </div>
+        <EmptyState
+          icon={MapPin}
+          title="Sin lotes registrados"
+          description="Agrega los lotes de tu finca para ubicar cada recolección y tanda."
+        />
       ) : (
-        <div className="space-y-2.5">
-          {lots.map((lot) => {
-            const isEditing = editingLotId === lot.id;
-            return (
-              <div
-                key={lot.id}
-                className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+        <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_3px_rgba(17,24,20,0.04)] divide-y divide-[#f0f2ef]">
+          {lots.map((lot) => (
+            <button
+              key={lot.id}
+              type="button"
+              onClick={() => startEdit(lot)}
+              className="flex min-h-[68px] w-full items-center gap-3 px-4 py-3 text-left transition active:bg-[#f6f7f5]"
+            >
+              <span
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                  lot.active
+                    ? 'bg-[#e6efe9] text-[#173c2d]'
+                    : 'bg-[#f1f3f0] text-[#8d9791]'
+                }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-stone-900">
-                      {lot.name}
-                      {!lot.active && (
-                        <span className="ml-2 rounded-full bg-stone-200 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                          Inactivo
-                        </span>
-                      )}
-                    </p>
-                    <p className="text-xs text-stone-500">
-                      {lot.variety || 'Sin variedad'}
-                      {lot.area_ha !== null ? ` · ${lot.area_ha} ha` : ''}
-                    </p>
-                  </div>
+                <MapPin className="h-4.5 w-4.5" />
+              </span>
 
-                  {!isEditing && (
-                    <button
-                      type="button"
-                      onClick={() => startEdit(lot)}
-                      className="flex min-h-[40px] items-center gap-1 rounded-xl border border-stone-300 bg-stone-50 px-3 text-xs font-semibold text-stone-800"
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      Editar
-                    </button>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-[15px] font-semibold text-[#111814]">
+                    {lot.name}
+                  </p>
+                  {!lot.active && (
+                    <span className="shrink-0 rounded-full bg-[#eceee9] px-2 py-0.5 text-[10px] font-semibold text-[#69746d]">
+                      Inactivo
+                    </span>
                   )}
                 </div>
-
-                {isEditing && (
-                  <div className="mt-3 space-y-2.5 border-t border-stone-100 pt-3">
-                    <input
-                      type="text"
-                      value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      className="min-h-[42px] w-full rounded-xl border border-stone-300 px-3 py-1.5 text-sm"
-                    />
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="text"
-                        value={editVariety}
-                        onChange={(e) => setEditVariety(e.target.value)}
-                        placeholder="Variedad"
-                        className="min-h-[42px] w-full rounded-xl border border-stone-300 px-3 py-1.5 text-sm"
-                      />
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.01"
-                        min="0"
-                        value={editArea}
-                        onChange={(e) => setEditArea(e.target.value)}
-                        placeholder="Hectáreas"
-                        className="min-h-[42px] w-full rounded-xl border border-stone-300 px-3 py-1.5 text-sm"
-                      />
-                    </div>
-                    <label className="flex min-h-[42px] items-center justify-between rounded-xl border border-stone-200 px-3 text-sm">
-                      <span>Lote activo</span>
-                      <input
-                        type="checkbox"
-                        checked={editActive}
-                        onChange={(e) => setEditActive(e.target.checked)}
-                        className="h-5 w-5 accent-[#1b4332]"
-                      />
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingLotId(null)}
-                        className="min-h-[42px] rounded-xl border border-stone-300 bg-white text-xs font-semibold text-stone-700"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!editName.trim()) {
-                            setError('El nombre del lote es obligatorio.');
-                            return;
-                          }
-                          const parsedArea = editArea.trim()
-                            ? parsePositiveNumber(editArea)
-                            : null;
-                          if (
-                            editArea.trim() &&
-                            (parsedArea === null || parsedArea < 0)
-                          ) {
-                            setError('Área inválida.');
-                            return;
-                          }
-                          setPendingUpdate({
-                            lot,
-                            name: editName.trim(),
-                            variety: editVariety.trim() || null,
-                            areaHa: parsedArea,
-                            active: editActive,
-                          });
-                        }}
-                        className="min-h-[42px] rounded-xl bg-[#1b4332] text-xs font-bold text-white"
-                      >
-                        Guardar
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <p className="mt-0.5 truncate text-xs text-[#69746d]">
+                  {lot.variety || 'Sin variedad'}
+                  {lot.area_ha !== null ? ` · ${lot.area_ha} ha` : ''}
+                </p>
               </div>
-            );
-          })}
+
+              <ChevronRight className="h-4 w-4 shrink-0 text-[#b5bdb7]" />
+            </button>
+          ))}
         </div>
       )}
+
+      <Fab
+        label="Nuevo lote"
+        onClick={() => {
+          setError(null);
+          setCreateOpen(true);
+        }}
+      />
+
+      {/* Create lot sheet */}
+      <BottomSheet
+        open={createOpen}
+        onClose={() => {
+          setCreateOpen(false);
+          setError(null);
+        }}
+        title="Nuevo lote"
+        footer={
+          <button
+            type="submit"
+            form="create-lot-form"
+            disabled={saving}
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21] disabled:opacity-50"
+          >
+            {saving ? 'Creando...' : 'Agregar lote'}
+          </button>
+        }
+      >
+        <form
+          id="create-lot-form"
+          onSubmit={handleAddLot}
+          className="space-y-4"
+        >
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="field-label">Nombre del lote</label>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Ej. Lote La Loma"
+              required
+              className="field-base text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label">Variedad (opcional)</label>
+              <input
+                type="text"
+                value={newVariety}
+                onChange={(e) => setNewVariety(e.target.value)}
+                placeholder="Ej. Castillo"
+                className="field-base text-sm"
+              />
+            </div>
+            <div>
+              <label className="field-label">Hectáreas (opcional)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                value={newArea}
+                onChange={(e) => setNewArea(e.target.value)}
+                placeholder="0.0"
+                className="field-base tabular-nums text-sm"
+              />
+            </div>
+          </div>
+        </form>
+      </BottomSheet>
+
+      {/* Edit lot sheet */}
+      <BottomSheet
+        open={editingLot !== null}
+        onClose={() => {
+          setEditingLot(null);
+          setError(null);
+        }}
+        title={editingLot?.name ?? 'Editar lote'}
+        footer={
+          <button
+            type="submit"
+            form="edit-lot-form"
+            className="flex min-h-[52px] w-full items-center justify-center rounded-[16px] bg-[#173c2d] px-4 text-[15px] font-semibold text-white active:bg-[#102c21]"
+          >
+            Guardar cambios
+          </button>
+        }
+      >
+        <form
+          id="edit-lot-form"
+          onSubmit={handleEditSubmit}
+          className="space-y-4"
+        >
+          {error && (
+            <div className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-800">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="field-label">Nombre</label>
+            <input
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              required
+              className="field-base text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="field-label">Variedad</label>
+              <input
+                type="text"
+                value={editVariety}
+                onChange={(e) => setEditVariety(e.target.value)}
+                placeholder="Ej. Castillo"
+                className="field-base text-sm"
+              />
+            </div>
+            <div>
+              <label className="field-label">Hectáreas</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0"
+                value={editArea}
+                onChange={(e) => setEditArea(e.target.value)}
+                placeholder="0.0"
+                className="field-base tabular-nums text-sm"
+              />
+            </div>
+          </div>
+
+          <label className="flex min-h-[50px] cursor-pointer items-center justify-between rounded-2xl bg-[#f4f5f3] px-4 text-sm">
+            <span className="font-medium text-[#111814]">Lote activo</span>
+            <input
+              type="checkbox"
+              checked={editActive}
+              onChange={(e) => setEditActive(e.target.checked)}
+              className="h-5 w-5 accent-[#173c2d]"
+            />
+          </label>
+        </form>
+      </BottomSheet>
+
+      <Toast
+        message={feedback ?? (!anySheetOpen ? error : null)}
+        tone={feedback ? 'success' : 'error'}
+        onDismiss={() => {
+          setFeedback(null);
+          if (!anySheetOpen) setError(null);
+        }}
+      />
 
       <ConfirmDialog
         open={pendingUpdate !== null}
-        title="Confirmar cambios"
+        title="Guardar cambios"
         message={
           pendingUpdate
             ? `¿Guardar los cambios del lote "${pendingUpdate.name}"?`
