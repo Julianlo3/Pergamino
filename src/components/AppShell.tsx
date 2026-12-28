@@ -3,6 +3,7 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  LineChart,
   LogOut,
   MoreHorizontal,
   Package,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ROLE_LABELS, type AppTab, type UserRole } from '../types/database';
+import { CoffeeMetricsPanel } from './CoffeeMetricsPanel';
 import { CoffeePanel } from './CoffeePanel';
 import { ExpensesPanel } from './ExpensesPanel';
 import { FinancePanel } from './FinancePanel';
@@ -70,6 +72,15 @@ const ALL_TABS: TabConfig[] = [
     icon: ShoppingBag,
     allowedRoles: ['admin', 'encargado'],
     primary: true,
+  },
+  {
+    id: 'metricas_cafe',
+    label: 'Métricas',
+    pageTitle: 'Métricas de café',
+    description: 'Gráficas de cereza, lavado, rendimiento y lotes.',
+    icon: LineChart,
+    allowedRoles: ['admin', 'encargado'],
+    primary: false,
   },
   {
     id: 'recolectores',
@@ -176,6 +187,9 @@ export function AppShell() {
         ) : safeActiveTab === 'cafe' &&
           (role === 'admin' || role === 'encargado') ? (
           <CoffeePanel />
+        ) : safeActiveTab === 'metricas_cafe' &&
+          (role === 'admin' || role === 'encargado') ? (
+          <CoffeeMetricsPanel />
         ) : safeActiveTab === 'recolectores' &&
           (role === 'admin' || role === 'encargado') ? (
           <WorkersPanel />

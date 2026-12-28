@@ -18,7 +18,7 @@ export function FilterChips<T extends string>({
 }: FilterChipsProps<T>) {
   return (
     <div
-      className={`no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 ${className}`}
+      className={`no-scrollbar flex w-full gap-2 overflow-x-auto py-0.5 pr-1 ${className}`}
     >
       {options.map((opt) => {
         const active = opt.value === value;

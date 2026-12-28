@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
-  BarChart3,
   ChevronRight,
   Download,
   FileSpreadsheet,
@@ -33,30 +32,22 @@ import {
   getCurrentBogotaMonthYear,
   getMonthDateBounds,
 } from './ui/MonthYearPicker';
+import { MonthlyComparisonChart } from './ui/MonthlyComparisonChart';
 
-type PeriodPreset = 'this_month' | 'month_year' | '30d' | '6m' | 'all' | 'custom';
+type PeriodPreset =
+  | 'this_month'
+  | 'month_year'
+  | '3m'
+  | '6m'
+  | '12m'
+  | 'all'
+  | 'custom';
 
-const MONTH_NAMES = [
-  'Ene',
-  'Feb',
-  'Mar',
-  'Abr',
-  'May',
-  'Jun',
-  'Jul',
-  'Ago',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dic',
-];
-
-function formatMonthLabel(ym: string): string {
-  const parts = ym.split('-');
-  if (parts.length !== 2) return ym;
-  const year = parts[0];
-  const idx = Number(parts[1]) - 1;
-  return `${MONTH_NAMES[idx] ?? parts[1]} ${year.slice(2)}`;
+function formatCompactCOP(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return '0';
+  if (v >= 1_000_000) return `${Math.round((v / 1_000_000) * 10) / 10}M`;
+  if (v >= 1_000) return `${Math.round(v / 1_000)}k`;
+  return String(Math.round(v));
 }
 
 function getMonthStartBogota(): string {
@@ -99,11 +90,14 @@ export function FinancePanel() {
         selectedMonthYear.month
       );
     }
-    if (period === '30d') {
-      return { start: getBogotaDaysAgo(29), end: todayStr };
+    if (period === '3m') {
+      return { start: getBogotaDaysAgo(89), end: todayStr };
     }
     if (period === '6m') {
       return { start: getBogotaDaysAgo(180), end: todayStr };
+    }
+    if (period === '12m') {
+      return { start: getBogotaDaysAgo(364), end: todayStr };
     }
     if (period === 'custom') {
       return {
@@ -330,16 +324,6 @@ export function FinancePanel() {
     setExportOpen(false);
   };
 
-  const maxMonthlyValue = useMemo(() => {
-    if (!summary?.monthly_series.length) return 1;
-    let maxVal = 1;
-    for (const m of summary.monthly_series) {
-      const outflows = Number(m.expenses) + Number(m.payments);
-      maxVal = Math.max(maxVal, Number(m.income), outflows);
-    }
-    return maxVal;
-  }, [summary]);
-
   const totalOutflows =
     (summary?.expenses_total ?? 0) + (summary?.payments_total ?? 0);
   const profitMarginPct =
@@ -347,44 +331,78 @@ export function FinancePanel() {
       ? Math.round((summary.net_profit / summary.sales_total) * 1000) / 10
       : null;
 
+  const monthlyChartMonths = useMemo(
+    () => summary?.monthly_series.map((m) => m.month) ?? [],
+    [summary]
+  );
+
+  const monthlyChartSeries = useMemo(() => {
+    if (!summary) return [];
+    return [
+      {
+        key: 'income',
+        label: 'Ingresos',
+        color: '#173c2d',
+        values: summary.monthly_series.map((m) => Number(m.income) || 0),
+      },
+      {
+        key: 'outflows',
+        label: 'Salidas',
+        color: '#c67c3b',
+        invertDelta: true,
+        values: summary.monthly_series.map(
+          (m) => (Number(m.expenses) || 0) + (Number(m.payments) || 0)
+        ),
+      },
+    ];
+  }, [summary]);
+
   return (
     <div className="space-y-4">
-      {/* Period filter + export + refresh */}
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <FilterChips
-            options={[
-              { value: 'this_month', label: 'Este mes' },
-              { value: 'month_year', label: 'Mes' },
-              { value: '30d', label: '30 días' },
-              { value: '6m', label: '6 meses' },
-              { value: 'all', label: 'Todo' },
-              { value: 'custom', label: 'Rango' },
-            ]}
-            value={period}
-            onChange={setPeriod}
-          />
+      {/* Top actions + full-width scrollable filters (no overlap!) */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-medium text-[#5a655e]">
+            Resumen y comparativa
+          </p>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setExportOpen(true)}
+              disabled={!summary}
+              className="flex min-h-[36px] items-center gap-1.5 rounded-full bg-white px-3 text-xs font-semibold text-[#173c2d] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Exportar
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void fetchSummary()}
+              disabled={loading}
+              aria-label="Actualizar"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setExportOpen(true)}
-          disabled={!summary}
-          aria-label="Exportar CSV"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-40"
-        >
-          <Download className="h-4 w-4" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void fetchSummary()}
-          disabled={loading}
-          aria-label="Actualizar"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-[#4f5a53] ring-1 ring-[#e2e5e0] transition active:scale-95 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        <FilterChips
+          options={[
+            { value: 'this_month', label: 'Este mes' },
+            { value: 'month_year', label: 'Mes' },
+            { value: '3m', label: '3 meses' },
+            { value: '6m', label: '6 meses' },
+            { value: '12m', label: '12 meses' },
+            { value: 'all', label: 'Todo' },
+            { value: 'custom', label: 'Rango' },
+          ]}
+          value={period}
+          onChange={setPeriod}
+        />
       </div>
 
       {period === 'month_year' && (
@@ -516,89 +534,20 @@ export function FinancePanel() {
             </div>
           </div>
 
-          {/* Monthly trend */}
-          <section className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">
-            <div className="flex items-center justify-between">
-              <h2 className="flex items-center gap-1.5 text-[15px] font-bold text-[#111814]">
-                <BarChart3 className="h-4 w-4 text-[#173c2d]" />
-                Movimiento mensual
-              </h2>
-              <div className="flex items-center gap-2.5 text-[11px] font-medium text-[#69746d]">
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-[#173c2d]" />
-                  Ventas
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-full bg-[#c67c3b]" />
-                  Salidas
-                </span>
-              </div>
-            </div>
-
-            {summary.monthly_series.length === 0 ? (
-              <p className="mt-4 text-xs text-[#7c8780]">
-                Sin movimientos en este periodo.
-              </p>
-            ) : (
-              <div className="mt-4 space-y-4">
-                {summary.monthly_series.map((m) => {
-                  const outflows = Number(m.expenses) + Number(m.payments);
-                  const incPct = Math.round(
-                    (Number(m.income) / maxMonthlyValue) * 100
-                  );
-                  const outPct = Math.round((outflows / maxMonthlyValue) * 100);
-
-                  return (
-                    <div key={m.month} className="space-y-1.5">
-                      <div className="flex items-baseline justify-between text-xs">
-                        <span className="font-semibold text-[#111814]">
-                          {formatMonthLabel(m.month)}
-                        </span>
-                        <span
-                          className={`tabular-nums font-bold ${
-                            m.net >= 0 ? 'text-[#0f6a44]' : 'text-[#be123c]'
-                          }`}
-                        >
-                          {m.net >= 0 ? '+' : ''}
-                          {formatCOP(m.net)}
-                        </span>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#eff1ee]">
-                            <div
-                              className="h-full rounded-full bg-[#173c2d]"
-                              style={{
-                                width: `${Number(m.income) > 0 ? Math.max(incPct, 3) : 0}%`,
-                              }}
-                            />
-                          </div>
-                          <span className="tabular-nums w-20 text-right text-[11px] font-medium text-[#5a655e]">
-                            {formatCOP(m.income)}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#eff1ee]">
-                            <div
-                              className="h-full rounded-full bg-[#c67c3b]"
-                              style={{
-                                width: `${outflows > 0 ? Math.max(outPct, 3) : 0}%`,
-                              }}
-                            />
-                          </div>
-                          <span className="tabular-nums w-20 text-right text-[11px] font-medium text-[#5a655e]">
-                            {formatCOP(outflows)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          {/* Multi-month comparison chart */}
+          <MonthlyComparisonChart
+            title="Comparativa mensual"
+            subtitle={
+              monthlyChartMonths.length > 1
+                ? 'Toca cualquier mes para ver el detalle y cambio % frente al anterior'
+                : 'Elige 3, 6 o 12 meses para comparar cómo ha cambiado cada mes'
+            }
+            months={monthlyChartMonths}
+            series={monthlyChartSeries}
+            formatValue={(v) => formatCOP(v)}
+            formatCompact={formatCompactCOP}
+            emptyMessage="Sin movimientos en este periodo."
+          />
 
           {/* Expenses by category */}
           <section className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)]">

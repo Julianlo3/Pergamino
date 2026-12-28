@@ -160,6 +160,7 @@ export interface OwnerFinancialSummary {
 export type AppTab =
   | 'recoleccion'
   | 'cafe'
+  | 'metricas_cafe'
   | 'recolectores'
   | 'gastos'
   | 'ventas'
