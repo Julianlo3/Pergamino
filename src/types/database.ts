@@ -106,6 +106,27 @@ export interface Expense {
   created_by: string | null;
 }
 
+export interface InvestmentCategory {
+  id: string;
+  name: string;
+  active: boolean;
+  created_at: string;
+}
+
+export interface Investment {
+  id: string;
+  date: string;
+  category_id: string | null;
+  category_name: string;
+  description: string;
+  amount: number;
+  payment_method: PaymentMethod;
+  supplier: string | null;
+  notes: string | null;
+  created_at: string;
+  created_by: string | null;
+}
+
 export interface Sale {
   id: string;
   date: string;
@@ -130,6 +151,8 @@ export interface OwnerFinancialSummary {
   expenses_count: number;
   payments_total: number;
   payments_count: number;
+  investments_total?: number;
+  investments_count?: number;
   harvested_kilos: number;
   harvested_total: number;
   unpaid_total: number;
@@ -138,6 +161,11 @@ export interface OwnerFinancialSummary {
   avg_sale_price_per_kilo: number;
   cost_per_harvested_kilo: number;
   expenses_by_category: Array<{
+    category_name: string;
+    total: number;
+    count: number;
+  }>;
+  investments_by_category?: Array<{
     category_name: string;
     total: number;
     count: number;
@@ -165,6 +193,7 @@ export type AppTab =
   | 'gastos'
   | 'ventas'
   | 'finanzas'
+  | 'inversiones'
   | 'usuarios';
 
 export const ROLE_LABELS: Record<UserRole, string> = {

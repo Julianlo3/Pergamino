@@ -31,7 +31,11 @@ type ConfirmAction =
       active: boolean;
     }
   | { kind: 'delete_whitelist'; item: AllowedEmail }
-  | { kind: 'reset_operational_data'; clearWorkersAndLots: boolean };
+  | {
+      kind: 'reset_operational_data';
+      clearWorkersAndLots: boolean;
+      clearInvestments: boolean;
+    };
 
 export function UsersPanel() {
   const { user: currentUser, refreshProfile } = useAuth();
@@ -57,6 +61,7 @@ export function UsersPanel() {
   );
   const [saving, setSaving] = useState(false);
   const [clearWorkersAndLots, setClearWorkersAndLots] = useState(true);
+  const [clearInvestments, setClearInvestments] = useState(false);
   const [resetConfirmWord, setResetConfirmWord] = useState('');
 
   const currentUserEmail = currentUser?.email?.toLowerCase().trim() ?? '';
@@ -185,7 +190,10 @@ export function UsersPanel() {
     } else if (pendingConfirm.kind === 'reset_operational_data') {
       const { data: resetData, error: rpcErr } = await supabase.rpc(
         'admin_reset_operational_data',
-        { p_clear_workers_and_lots: pendingConfirm.clearWorkersAndLots }
+        {
+          p_clear_workers_and_lots: pendingConfirm.clearWorkersAndLots,
+          p_clear_investments: pendingConfirm.clearInvestments,
+        }
       );
 
       if (rpcErr) {
@@ -193,9 +201,13 @@ export function UsersPanel() {
       } else {
         const counts = (resetData ?? {}) as Record<string, number>;
         setResetConfirmWord('');
+        setClearInvestments(false);
         setResetSheetOpen(false);
+        const invSuffix = pendingConfirm.clearInvestments
+          ? ` y ${counts.investments ?? 0} inversiones`
+          : '';
         setFeedback(
-          `Listo: ${counts.harvests ?? 0} entregas, ${counts.batches ?? 0} tandas, ${counts.payments ?? 0} pagos, ${counts.expenses ?? 0} gastos y ${counts.sales ?? 0} ventas eliminadas.`
+          `Listo: ${counts.harvests ?? 0} entregas, ${counts.batches ?? 0} tandas, ${counts.payments ?? 0} pagos, ${counts.expenses ?? 0} gastos, ${counts.sales ?? 0} ventas${invSuffix} eliminadas.`
         );
       }
     }
@@ -226,11 +238,15 @@ export function UsersPanel() {
       };
     }
     if (pendingConfirm.kind === 'reset_operational_data') {
+      const extras: string[] = [];
+      if (pendingConfirm.clearWorkersAndLots) extras.push('ayudantes y lotes');
+      if (pendingConfirm.clearInvestments) extras.push('inversiones');
+      const kept = pendingConfirm.clearInvestments
+        ? 'Se conservan las cuentas y configuraciones.'
+        : 'Se conservan las inversiones, cuentas y configuraciones.';
       return {
         title: 'Borrar datos de prueba',
-        message: pendingConfirm.clearWorkersAndLots
-          ? 'Se borrarán permanentemente entregas, tandas, pagos, gastos, ventas, ayudantes y lotes. Se conservan las cuentas y configuraciones.'
-          : 'Se borrarán permanentemente entregas, tandas, pagos, gastos y ventas. Se conservan ayudantes, lotes y cuentas.',
+        message: `Se borrarán permanentemente entregas, tandas, pagos, gastos, ventas${extras.length > 0 ? `, ${extras.join(' e ')}` : ''}. ${kept}`,
         danger: true,
       };
     }
@@ -329,6 +345,7 @@ export function UsersPanel() {
           type="button"
           onClick={() => {
             setResetConfirmWord('');
+            setClearInvestments(false);
             setError(null);
             setResetSheetOpen(true);
           }}
@@ -529,6 +546,7 @@ export function UsersPanel() {
               setPendingConfirm({
                 kind: 'reset_operational_data',
                 clearWorkersAndLots,
+                clearInvestments,
               })
             }
             className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#be123c] px-4 text-[15px] font-semibold text-white active:bg-[#9f1239] disabled:opacity-40"
@@ -545,7 +563,8 @@ export function UsersPanel() {
               Esta acción borra permanentemente recolecciones, tandas, pagos,
               gastos y ventas.{' '}
               <strong>
-                Conserva tus usuarios, roles, tipos de café y categorías.
+                Conserva tus inversiones (salvo que marques la opción),
+                usuarios, roles, tipos de café y categorías.
               </strong>
             </p>
           </div>
@@ -558,6 +577,18 @@ export function UsersPanel() {
               type="checkbox"
               checked={clearWorkersAndLots}
               onChange={(e) => setClearWorkersAndLots(e.target.checked)}
+              className="h-5 w-5 accent-[#be123c]"
+            />
+          </label>
+
+          <label className="flex min-h-[50px] cursor-pointer items-center justify-between gap-2 rounded-2xl bg-[#f4f5f3] px-4 text-sm">
+            <span className="font-medium text-[#111814]">
+              Borrar también inversiones
+            </span>
+            <input
+              type="checkbox"
+              checked={clearInvestments}
+              onChange={(e) => setClearInvestments(e.target.checked)}
               className="h-5 w-5 accent-[#be123c]"
             />
           </label>

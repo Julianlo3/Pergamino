@@ -3,6 +3,7 @@ import {
   BarChart3,
   ChevronLeft,
   ChevronRight,
+  Landmark,
   LineChart,
   LogOut,
   MoreHorizontal,
@@ -20,6 +21,7 @@ import { CoffeePanel } from './CoffeePanel';
 import { ExpensesPanel } from './ExpensesPanel';
 import { FinancePanel } from './FinancePanel';
 import { HarvestsPanel } from './HarvestsPanel';
+import { InvestmentsPanel } from './InvestmentsPanel';
 import { SalesPanel } from './SalesPanel';
 import { UsersPanel } from './UsersPanel';
 import { WorkersPanel } from './WorkersPanel';
@@ -97,6 +99,15 @@ const ALL_TABS: TabConfig[] = [
     pageTitle: 'Finanzas',
     description: 'Balance general, gráficas y exportación.',
     icon: BarChart3,
+    allowedRoles: ['admin'],
+    primary: false,
+  },
+  {
+    id: 'inversiones',
+    label: 'Inversiones',
+    pageTitle: 'Inversiones',
+    description: 'Maquinaria e infraestructura aparte de gastos.',
+    icon: Landmark,
     allowedRoles: ['admin'],
     primary: false,
   },
@@ -200,6 +211,8 @@ export function AppShell() {
           <SalesPanel />
         ) : safeActiveTab === 'finanzas' && role === 'admin' ? (
           <FinancePanel />
+        ) : safeActiveTab === 'inversiones' && role === 'admin' ? (
+          <InvestmentsPanel />
         ) : null}
       </main>
 

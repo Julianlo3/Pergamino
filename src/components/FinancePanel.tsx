@@ -19,6 +19,7 @@ import { supabase } from '../lib/supabase';
 import {
   PAYMENT_METHOD_LABELS,
   type Expense,
+  type Investment,
   type OwnerFinancialSummary,
   type Payment,
   type Sale,
@@ -136,7 +137,7 @@ export function FinancePanel() {
   }, [fetchSummary]);
 
   const handleExportCsv = async (
-    kind: 'completo' | 'ventas' | 'gastos' | 'pagos'
+    kind: 'completo' | 'ventas' | 'gastos' | 'pagos' | 'inversiones'
   ) => {
     if (!supabase || !summary) return;
     setExporting(true);
@@ -196,6 +197,17 @@ export function FinancePanel() {
         ['', '', ''],
         ['--- Ventas por tipo de café ---', 'Monto', 'Kilos'],
         ...summary.sales_by_type.map((s) => [s.coffee_type, s.total, s.kilos]),
+        ['', '', ''],
+        [
+          'Inversiones (fuera de balance operativo)',
+          summary.investments_total ?? 0,
+          `${summary.investments_count ?? 0} registros`,
+        ],
+        ...(summary.investments_by_category ?? []).map((i) => [
+          `Inversión · ${i.category_name}`,
+          i.total,
+          i.count,
+        ]),
       ];
       downloadCsv(
         `pergamino_resumen_${suffix}.csv`,
@@ -286,6 +298,48 @@ export function FinancePanel() {
       return;
     }
 
+    if (kind === 'inversiones') {
+      let query = supabase
+        .from('investments')
+        .select(
+          'date, category_name, description, supplier, amount, payment_method, notes'
+        )
+        .order('date', { ascending: false });
+      if (dateRange.start) query = query.gte('date', dateRange.start);
+      if (dateRange.end) query = query.lte('date', dateRange.end);
+
+      const { data, error: err } = await query;
+      setExporting(false);
+      if (err) {
+        setError(err.message);
+        return;
+      }
+      const rows = ((data ?? []) as Investment[]).map((inv) => [
+        inv.date,
+        inv.category_name,
+        inv.description,
+        inv.supplier ?? '',
+        inv.amount,
+        PAYMENT_METHOD_LABELS[inv.payment_method],
+        inv.notes ?? '',
+      ]);
+      downloadCsv(
+        `pergamino_inversiones_${suffix}.csv`,
+        [
+          'Fecha',
+          'Categoría',
+          'Descripción',
+          'Proveedor',
+          'Valor',
+          'Medio Pago',
+          'Notas',
+        ],
+        rows
+      );
+      setExportOpen(false);
+      return;
+    }
+
     let payQuery = supabase
       .from('payments')
       .select('date, worker_id, amount, payment_method, notes')
@@ -326,6 +380,9 @@ export function FinancePanel() {
 
   const totalOutflows =
     (summary?.expenses_total ?? 0) + (summary?.payments_total ?? 0);
+  const investmentsTotal = Number(summary?.investments_total ?? 0);
+  const investmentsCount = Number(summary?.investments_count ?? 0);
+  const investmentsByCategory = summary?.investments_by_category ?? [];
   const profitMarginPct =
     summary && summary.sales_total > 0
       ? Math.round((summary.net_profit / summary.sales_total) * 1000) / 10
@@ -629,6 +686,70 @@ export function FinancePanel() {
               </div>
             )}
           </section>
+
+          {/* Investments (informative block, outside operational balance) */}
+          <section className="rounded-[20px] bg-white p-4 shadow-[0_1px_3px_rgba(17,24,20,0.04)] ring-1 ring-[#e4ebf1]">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-[15px] font-bold text-[#111814]">
+                  Inversiones del periodo
+                </h2>
+                <p className="mt-0.5 text-[11px] text-[#5a655e]">
+                  Informativo · No se resta del balance ni del costo/kg
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full bg-[#eaf0f5] px-2 py-0.5 text-[10px] font-semibold text-[#2f5b7c]">
+                Aparte
+              </span>
+            </div>
+
+            <div className="mt-3 flex items-baseline justify-between gap-2">
+              <p className="tabular-nums text-[22px] font-extrabold leading-none tracking-[-0.02em] text-[#2f5b7c]">
+                {formatCOP(investmentsTotal)}
+              </p>
+              <span className="tabular-nums text-xs font-medium text-[#69746d]">
+                {investmentsCount}{' '}
+                {investmentsCount === 1 ? 'inversión' : 'inversiones'}
+              </span>
+            </div>
+
+            {investmentsByCategory.length === 0 ? (
+              <p className="mt-3 text-xs text-[#7c8780]">
+                Sin inversiones en este periodo.
+              </p>
+            ) : (
+              <div className="mt-3.5 space-y-3 border-t border-[#eff2f5] pt-3">
+                {investmentsByCategory.map((cat) => {
+                  const pct =
+                    investmentsTotal > 0
+                      ? Math.round((cat.total / investmentsTotal) * 100)
+                      : 0;
+                  return (
+                    <div key={cat.category_name} className="space-y-1.5 text-xs">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="truncate font-semibold text-[#111814]">
+                          {cat.category_name}
+                          <span className="ml-1 font-normal text-[#7c8780]">
+                            ({cat.count})
+                          </span>
+                        </span>
+                        <span className="tabular-nums shrink-0 font-semibold text-[#111814]">
+                          {formatCOP(cat.total)}
+                          <span className="ml-1.5 text-[#7c8780]">{pct}%</span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eef2f5]">
+                        <div
+                          className="h-full rounded-full bg-[#2f5b7c]"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         </>
       )}
 
@@ -642,10 +763,11 @@ export function FinancePanel() {
         <div className="overflow-hidden rounded-2xl bg-[#f8f9f7] divide-y divide-[#eceee9]">
           {(
             [
-              ['completo', 'Resumen financiero', 'Totales, categorías y ventas'],
+              ['completo', 'Resumen financiero', 'Totales, categorías, ventas e inversiones'],
               ['ventas', 'Detalle de ventas', 'Comprador, kilos y precios'],
               ['gastos', 'Detalle de gastos', 'Categoría, monto y medio'],
               ['pagos', 'Pagos a ayudantes', 'Fechas, montos y medios'],
+              ['inversiones', 'Detalle de inversiones', 'Categoría, proveedor y medio'],
             ] as const
           ).map(([kind, title, desc]) => (
             <button
